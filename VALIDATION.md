@@ -32,3 +32,16 @@ No provocar feedback ni exposición elevada deliberadamente. Usar señales contr
 Instrumentación: iPadOS 27.2.1 reportado; MM 1 con archivo individual pendiente de inspección; PA con y sin público; sin sonómetro ni calibrador. Scarlett 6i6/Apollo Twin como alternativas de referencia. No verificar 100–103 dBA sin referencia absoluta.
 Bloques: 00.1.1 metodología (cerrado); 00.1.2 captura/muestreo (LAB-01/02); 00.1.3 procesamiento (03); 00.1.4 linealidad (04); 00.1.5 saturación (05); 00.1.6 respuesta (06); 00.1.7 SPL (13); 00.1.8 DSP (07); 00.1.9 gráficos (08); 00.1.10 feedback (14); 00.1.11 recursos/continuidad (09/10); 00.1.12 interrupciones/offline (11/12); 00.1.13 consolidación.
 Ninguna prueba ejecutada. Umbrales pendientes de aprobación por bloque. Arquitectura y Stitch pendientes de puerta experimental.
+
+## 00.1.2 — Captura y muestreo (aprobado 2026-12-18)
+- D16: getUserMedia y Web Audio API como vía experimental.
+- D17: AudioWorklet candidato principal; AnalyserNode comparativo.
+- D18: mono obligatorio, multicanal opcional.
+- D19: 48 kHz preferido, 44,1 kHz aceptable.
+- D20: distinguir configuración solicitada, reportada y observada; no inferir frecuencia física ADC.
+- D21: validar Safari y PWA instalada por separado.
+- D22: diagnóstico de continuidad y registro de eventos desde primera implementación.
+- D23: MediaRecorder no será fuente principal DSP.
+LAB-01: permisos, enumeración, PCM mono continuo, estéreo informativo, orientación horizontal/vertical, Safari/PWA, 20 ciclos inicio/parada sin fallos, 15 minutos sin discontinuidades detectadas. Registrar capacidades, restricciones, configuración efectiva, canales DSP, estados de pista, RMS/pico dBFS y eventos.
+LAB-02: solicitar 44,1/48/96 kHz (96 exploratorio); registrar frecuencia de pista y contexto, flujo observado, consistencia temporal, identificación digital con error <=0,1% mediante estimador validado, reinicialización controlada y evidencia de remuestreo cuando posible. Frecuencia DSP conocida y estable obligatoria.
+Componentes: Capture Inspector, Signal Monitor, Peak/RMS Meter, Sample Counter, Block Monitor, Event Log, Test Runner, Report Exporter. Sin identidad visual definitiva. Ninguna prueba ejecutada.
