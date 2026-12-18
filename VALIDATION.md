@@ -18,3 +18,17 @@ Pendiente de aprobación y ejecución. Dispositivo: iPad Pro 12,9 quinta generac
 | LAB-12 | Offline | Instalación HTTPS y arranque sin red tras cachear |
 
 No provocar feedback ni exposición elevada deliberadamente. Usar señales controladas a niveles seguros y aprovechar mediciones normales de conciertos con protección auditiva. Para SPL absoluto se requiere sonómetro calibrado o calibrador compatible con la cadena MM 1. Objetivos provisionales: error ±1,5 dB en rango validado, operación habitual 100–103 dBA con margen de picos por determinar. No extrapolar fuera de rango. Si falta referencia absoluta, informar dBFS y dejar SPL pendiente. Registrar resultados como PASS/FAIL/INCONCLUSO con evidencia. No se han ejecutado pruebas.
+
+## 00.1.1 — Aprobado 2026-12-18
+- D07: prototipo experimental independiente.
+- D08: E01 digital; E02-A monitores, E02-B PA sin público; E03-A prueba de sonido, E03-B concierto con público, E03-C jornada completa. Medición pasiva en conciertos.
+- D09: MM 1 con archivo individual y cadena externa independiente.
+- D10: C0 sin calibración, C1 corrección frecuencial, C2 sensibilidad absoluta calibrada, C3 rango verificado e incertidumbre documentada. SPL absoluto solo dentro del rango validado.
+- D11: informes JSON/CSV reproducibles con versión, commit, configuración y evidencia.
+- D12: PASS/FAIL/INCONCLUSO según evidencia.
+- D13: LAB-13 SPL absoluto; LAB-14 feedback (precisión, latencia, falsos positivos).
+- D14: viabilidad por funcionalidad, posible aprobación parcial de PWA.
+- D15: diferir SPL absoluto hasta disponer de referencia válida.
+Instrumentación: iPadOS 27.2.1 reportado; MM 1 con archivo individual pendiente de inspección; PA con y sin público; sin sonómetro ni calibrador. Scarlett 6i6/Apollo Twin como alternativas de referencia. No verificar 100–103 dBA sin referencia absoluta.
+Bloques: 00.1.1 metodología (cerrado); 00.1.2 captura/muestreo (LAB-01/02); 00.1.3 procesamiento (03); 00.1.4 linealidad (04); 00.1.5 saturación (05); 00.1.6 respuesta (06); 00.1.7 SPL (13); 00.1.8 DSP (07); 00.1.9 gráficos (08); 00.1.10 feedback (14); 00.1.11 recursos/continuidad (09/10); 00.1.12 interrupciones/offline (11/12); 00.1.13 consolidación.
+Ninguna prueba ejecutada. Umbrales pendientes de aprobación por bloque. Arquitectura y Stitch pendientes de puerta experimental.
