@@ -45,3 +45,22 @@ Ninguna prueba ejecutada. Umbrales pendientes de aprobación por bloque. Arquite
 LAB-01: permisos, enumeración, PCM mono continuo, estéreo informativo, orientación horizontal/vertical, Safari/PWA, 20 ciclos inicio/parada sin fallos, 15 minutos sin discontinuidades detectadas. Registrar capacidades, restricciones, configuración efectiva, canales DSP, estados de pista, RMS/pico dBFS y eventos.
 LAB-02: solicitar 44,1/48/96 kHz (96 exploratorio); registrar frecuencia de pista y contexto, flujo observado, consistencia temporal, identificación digital con error <=0,1% mediante estimador validado, reinicialización controlada y evidencia de remuestreo cuando posible. Frecuencia DSP conocida y estable obligatoria.
 Componentes: Capture Inspector, Signal Monitor, Peak/RMS Meter, Sample Counter, Block Monitor, Event Log, Test Runner, Report Exporter. Sin identidad visual definitiva. Ninguna prueba ejecutada.
+
+## 00.1.3 — Procesamiento automático (aprobado 2026-12-18)
+- D24: solicitar AGC/AEC/NS desactivados.
+- D25: configuración reportada no demuestra transparencia; verificar acústicamente.
+- D26: perfiles P00 default, P01 todos OFF, P02 solo AGC ON, P03 solo AEC ON, P04 solo NS ON, P05 todos ON, según disponibilidad.
+- D27: escalones acústicos con referencia simultánea MM 1.
+- D28: señales sostenidas y multitonos para evaluar NS.
+- D29: sin reproducción ni monitorización audible durante mediciones operativas.
+- D30: caracterizar directividad y vincular calibración a montaje cuando necesario.
+- D31: evaluar modos de micrófono iPadOS disponibles.
+- D32: invalidar SPL absoluto ante procesamiento dinámico incompatible.
+- D33: mínimo tres repeticiones por condición acústica controlada.
+LAB-03.1: registrar supported constraints, capabilities, settings y comportamiento real; comparar perfiles disponibles.
+LAB-03.2: ruido rosa, escalones relativos 0,+6,0,-6,0,+12,0 dB; 30 s cada uno salvo último 60 s; niveles seguros. Error escalón <=1 dB, deriva y retorno <=0,5 dB respecto a referencia simultánea.
+LAB-03.3: ruido rosa/blanco, tonos 125 Hz/1 kHz/4 kHz, multitono y ruido rosa con tono; atenuación temporal selectiva <=1 dB respecto a referencia considerando repetibilidad.
+LAB-03.4: reproducción local diferenciable, AEC ON/OFF cuando disponible; distinguir suma acústica de alteración de señal externa; sin monitorización del micrófono.
+LAB-03.5: ángulos 0/45/90/180 grados y montaje horizontal/vertical, referencia fija; buscar orientación reproducible.
+LAB-03.6: modos estándar, aislamiento de voz, espectro amplio y automático si disponibles; registrar manualmente si no hay API.
+Evaluar viabilidad por funcionalidad; EQ estática reproducible potencialmente corregible, AGC/compresión incompatible invalida SPL absoluto, supresión selectiva compromete análisis. Ninguna prueba ejecutada; disponibilidad WebKit/iPadOS pendiente.
