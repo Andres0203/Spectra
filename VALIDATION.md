@@ -64,3 +64,20 @@ LAB-03.4: reproducción local diferenciable, AEC ON/OFF cuando disponible; disti
 LAB-03.5: ángulos 0/45/90/180 grados y montaje horizontal/vertical, referencia fija; buscar orientación reproducible.
 LAB-03.6: modos estándar, aislamiento de voz, espectro amplio y automático si disponibles; registrar manualmente si no hay API.
 Evaluar viabilidad por funcionalidad; EQ estática reproducible potencialmente corregible, AGC/compresión incompatible invalida SPL absoluto, supresión selectiva compromete análisis. Ninguna prueba ejecutada; disponibilidad WebKit/iPadOS pendiente.
+
+## 00.1.4 — Linealidad y dinámica (aprobado 2026-12-18)
+- D34: Scarlett 6i6 referencia principal, Apollo Twin alternativa.
+- D35: ganancia fija, sin procesamiento; MM 1 phantom 48 V, referencia 48 kHz/24 bits, headroom y geometría documentados.
+- D36: escalones relativos de 5 dB.
+- D37: linealidad por frecuencia.
+- D38: recorridos ascendentes/descendentes e histéresis.
+- D39: transientes sintéticos y musicales reproducibles.
+- D40: repetibilidad tras reinicios y entre sesiones.
+- D41: gráficos input/output, error, desviación ganancia, histéresis, envolvente, crest factor, heatmap frecuencia/nivel, repetibilidad.
+- D42: delimitar rango lineal sin extrapolar.
+- D43: regresión y residuos individuales.
+LAB-04.1: ruido rosa -30 a 0 dB relativos, 5 dB por escalón, 20 s, ascendente/descendente, máximo seguro; referencia simultánea. Pendiente 0,95–1,05 dB/dB, error <=1 dB, rango objetivo >=30 dB.
+LAB-04.2: 31,5/63/125/250/500/1000/2000/4000/8000/12500/16000 Hz, escalones 5 dB, rango objetivo 20 dB, tres repeticiones, error <=1 dB, deriva <=0,5 dB; INCONCLUSO si referencia o condiciones insuficientes.
+LAB-04.3: bajo/medio/alto en ambos sentidos y retorno desde extremos; histéresis, retorno y deriva <=0,5 dB; registrar recuperación.
+LAB-04.4: ráfagas seno/ruido rosa, kick/snare/percusión grabados y multitonos modulados; 10/50/100/500/1000 ms; alinear envolventes en banda común; error relativo pico y crest factor <=2 dB, energía <=1,5 dB, atenuación posterior <=0,5 dB; registrar recuperación.
+LAB-04.5: tres repeticiones por condición: misma sesión, reinicio app, Safari, PWA, iPad y días distintos; tolerancia 0,5 dB misma sesión/reinicio app, 1 dB reinicio dispositivo/entre días. Sin pruebas ejecutadas ni referencia absoluta.
