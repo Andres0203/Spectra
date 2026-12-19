@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#14252a">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+  <title>Spectra Lab · LAB-A</title>
+</head>
+<body>
+<main>
+  <header><h1>Spectra Lab</h1><p>LAB-A · ARCH-WEB · Captura PCM</p></header>
+  <section aria-labelledby="capture-title">
+    <h2 id="capture-title">Captura</h2>
+    <div class="controls">
+      <label>Frecuencia solicitada <select id="rate">
+        <option value="44100">44,1 kHz</option><option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option>
+      </select></label>
+      <button id="start" class="primary">Iniciar</button>
+      <button id="stop" disabled>Parar</button>
+      <button id="probe" disabled>Comparar con AnalyserNode</button>
+      <button id="inspect">Inspeccionar dispositivos</button>
+    </div>
+    <p id="status" role="status">En espera</p>
+    <canvas id="waveform" width="768" height="155" aria-label="Forma de onda temporal del primer canal"></canvas>
+    <div class="metrics">
+      <div>RMS <output id="rms">Desconocido</output></div>
+      <div>Pico de muestra <output id="peak">Desconocido</output></div>
+      <div>Frames PCM <output id="frames">—</output></div>
+      <div>Duración válida <output id="duration">—</output></div>
+    </div>
+    <details><summary>Configuración e integridad</summary><pre id="diagnostics"></pre></details>
+    <details open><summary>Eventos recientes</summary><pre id="events"></pre></details>
+  </section>
+  <section aria-labelledby="test-title">
+    <h2 id="test-title">Pruebas LAB-01 y LAB-02</h2>
+    <form id="metadata" class="fields">
+      <label>Modelo <input name="deviceModel"></label>
+      <label>Fuente de evidencia <select id="evidence"><option value="physical">Micrófono físico</option><option value="simulated">Entrada simulada</option></select></label>
+      <label>iPadOS <input name="osVersion"></label>
+      <label>Navegador y versión <input name="browser"></label>
+      <label>Modo <select name="mode"><option value="">Desconocido</option><option value="Safari">Safari</option><option value="PWA">PWA instalada</option></select></label>
+      <label>Orientación <select name="orientation"><option value="">Desconocida</option><option>Vertical</option><option>Horizontal</option></select></label>
+      <label>Montaje <input name="mount"></label>
+      <label class="wide">Observaciones <textarea name="notes" rows="2"></textarea></label>
+    </form>
+    <p id="progress"></p>
+    <div class="controls"><button id="digital">Ejecutar prueba digital</button>
+      <label>Criterio <select id="criterion"></select></label>
+      <label>Segmento <select id="segment"><option value="">Sesión</option></select></label>
+      <label>Resultado físico <select id="outcome"></select></label>
+      <label>Evidencia <input id="observation" required></label><button id="record">Registrar</button>
+    </div>
+    <pre id="results"></pre>
+  </section>
+  <section aria-labelledby="export-title">
+    <h2 id="export-title">Exportación local</h2>
+    <div class="controls"><button id="json">Descargar JSON</button><label>Tabla CSV <select id="table">
+      <option value="session">Sesión</option><option value="segments">Segmentos</option><option value="metrics">Métricas</option>
+      <option value="events">Eventos</option><option value="intervals">Intervalos inválidos</option><option value="tests">Pruebas</option>
+    </select></label><button id="csv">Descargar CSV</button></div>
+    <p id="revision"></p>
+  </section>
+</main>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>

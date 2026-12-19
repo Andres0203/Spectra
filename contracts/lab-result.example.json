@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "0.1.0",
+  "architecture": "ARCH-WEB",
+  "sessionId": "example-synthetic",
+  "protocol": [
+    "LAB-01",
+    "LAB-02"
+  ],
+  "software": {
+    "version": "0.1.0",
+    "commit": null,
+    "revisionState": "unknown"
+  },
+  "environment": {
+    "deviceModel": null
+  },
+  "captureSource": {
+    "kind": "generated-sine",
+    "evidence": "synthetic"
+  },
+  "configuration": {
+    "segments": []
+  },
+  "processing": {
+    "channelPolicy": "first-observed-channel",
+    "amplitudeReference": 1,
+    "requestedWindowSeconds": 0.1,
+    "requestedSummarySeconds": 1,
+    "maximumWaveformHz": 30
+  },
+  "timing": {
+    "startedUtc": "2026-01-01T00:00:00.000Z",
+    "segments": []
+  },
+  "integrity": {
+    "segments": [],
+    "invalidIntervals": [],
+    "truncated": {}
+  },
+  "levels": [],
+  "events": [],
+  "testResults": [
+    {
+      "criterion": "CA-A18",
+      "status": "INCONCLUSO",
+      "evidence": "synthetic",
+      "segmentId": null,
+      "dateUtc": "2026-01-01T00:00:00.000Z",
+      "monotonicMs": 0,
+      "details": {
+        "requestedHz": 48000,
+        "toneHz": 1000,
+        "measuredHz": null,
+        "notes": "Ejemplo ilustrativo sin ejecución experimental."
+      }
+    }
+  ],
+  "limitations": [
+    "La frecuencia ADC y la transparencia acústica no son observables por estas API.",
+    "Una diferencia pista/contexto es compatible con remuestreo. Su ausencia no lo descarta.",
+    "Frames y tiempo DSP pueden compartir reloj. La prueba de frecuencia sintética comparte el reloj del contexto.",
+    "La continuidad Web Audio no demuestra continuidad anterior a Web Audio.",
+    "Cambios de visibilidad durante captura se tratan como sospecha y cierran el segmento.",
+    "La interrupción observada o el cierre sin informe final invalidan conservadoramente el segmento completo.",
+    "La prueba digital es independiente de la evidencia física en Safari y PWA instalada."
+  ],
+  "platformDiagnostics": {
+    "webAudio": {
+      "segments": []
+    }
+  }
+}
