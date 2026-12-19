@@ -17,3 +17,20 @@ Arquitectura e identidad visual pendientes de Spectra Lab. Consultar ROADMAP.md,
 
 ## Estado aprobado — 2026-12-18
 Dirección y definición experimental (D01–D153) completadas; viabilidad aún no determinada. Spectra Lab mínimo en cinco entregas LAB-A–LAB-E, empezando exclusivamente por captura. Cuatro horas continuas en primer plano, offline tras instalación, sin exigir autonomía exclusiva de batería ni captura en segundo plano. SPL absoluto bloqueado hasta referencia calibrada; no bloquea análisis espectral. Arquitectura definitiva y Stitch bloqueados hasta evidencia y aprobación del usuario. Consultar VALIDATION.md y BACKLOG.md. Las propuestas de producto anteriores no son requisitos del laboratorio.
+
+## Enmienda aprobada — revisión cruzada de arquitectura (2026-12-18)
+
+La aprobación de las propuestas D07–D16 de la revisión de Claude se registra como D154–D163 para evitar colisión con las decisiones experimentales D07–D153 ya existentes. No se renumeran ni eliminan decisiones previas.
+
+- D154: evaluar arquitectura híbrida Capacitor con captura nativa.
+- D155: evaluar AVAudioSession en modo measurement y AVAudioEngine.
+- D156: evaluar núcleo DSP compartido C++ y compilación WASM; no fijar tecnología aún.
+- D157: IEC 61672-1 e IEC 61260-1 como objetivos de diseño y pruebas aplicables, sin afirmar certificación.
+- D158: perfiles detallados por unidad, ruta/fuente, orientación, montaje, versión OS, muestreo y rango validado.
+- D159: incertidumbre visible cuando exista evidencia suficiente; no inventar tolerancias medidas.
+- D160: pruebas automatizadas DSP con señales de referencia.
+- D161: ADR para decisiones arquitectónicas.
+- D162: CI mediante GitHub Actions.
+- D163: comparar tres prototipos mínimos: ARCH-WEB, ARCH-NATIVE y ARCH-HYBRID.
+
+La PWA ya no tiene preferencia automática: la elección depende de evidencia, coste e instalación. Se conserva el alcance FOH personal, sin doble canal, sin GitFlow completo ni compromiso de App Store. Se mantiene LAB-A como primera entrega autorizada; los comparadores nativos son experimentos separados, no sustituyen las cinco entregas aprobadas. Cuatro horas en primer plano siguen siendo el requisito. SPL absoluto continúa bloqueado hasta referencia calibrada. Fuentes externas del informe de Claude no verificadas independientemente; no se consideran resultados experimentales.
