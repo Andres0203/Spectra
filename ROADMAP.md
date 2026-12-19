@@ -1,6 +1,6 @@
 # Roadmap
 
-Dirección general en curso. Ninguna prueba física ejecutada.
+Dirección general y definición experimental aprobadas. Ninguna prueba física ejecutada.
 
 | Módulo | Alcance |
 |---|---|
@@ -21,3 +21,14 @@ Dirección general en curso. Ninguna prueba física ejecutada.
 | 13 | Validación en conciertos |
 
 Puerta de avance: evaluar captura, linealidad, saturación, interrupciones y rendimiento antes de cerrar arquitectura o diseñar interfaz definitiva. Planificación provisional.
+
+## Puerta experimental aprobada
+Definición 00.1 cerrada; ejecución pendiente. Entregas secuenciales, cada una con revisión y pruebas antes de la siguiente:
+| Entrega | Alcance | Estado |
+|---|---|---|
+| LAB-A | Captura, permisos, PCM, RMS/picos, continuidad, informes | Siguiente |
+| LAB-B | Procesamiento automático, linealidad, saturación | Bloqueada |
+| LAB-C | FFT y comparación frecuencial MM 1 | Bloqueada |
+| LAB-D | DSP, RTA y espectrograma básicos, benchmarks | Bloqueada |
+| LAB-E | Recursos, cuatro horas, recuperación, persistencia y offline | Bloqueada |
+00.2: evaluar matriz V01–V13 de VALIDATION.md y obtener aprobación explícita de continuidad. Módulos 01–13 son planificación provisional, bloqueados hasta esa puerta. LAB-13 SPL condicionado a referencia; LAB-14 feedback aplazado. BACKLOG.md conserva candidatos de producto.
