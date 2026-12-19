@@ -1,0 +1,48 @@
+name: Deploy Spectra Lab to Pages
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: spectra-lab-pages
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/feature/lab-a-arch-web'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Prepare static site and record deployed revision
+        env:
+          SITE_ROOT: ${{ runner.temp }}/spectra-pages
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/feature/lab-a-arch-web
+          commit="$(git rev-parse HEAD)"
+          test "$commit" = "$GITHUB_SHA"
+          mkdir "$SITE_ROOT"
+          git archive "$commit" lab/ | tar -x --strip-components=1 -C "$SITE_ROOT"
+          printf '{"commit":"%s","revisionState":"clean"}\n' "$commit" > "$SITE_ROOT/revision.json"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/spectra-pages
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: publish
+        uses: actions/deploy-pages@v4

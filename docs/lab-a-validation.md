@@ -1,6 +1,16 @@
 # Validación reproducible · LAB-A
 
-## Preparar la versión
+## Despliegue experimental en GitHub Pages
+
+La URL prevista para validar en Safari es [Spectra Lab en GitHub Pages](https://andres0203.github.io/Spectra/). Úsala cuando GitHub Actions confirme el despliegue y puedas verificar la revisión servida.
+
+1. En **Settings → Pages → Build and deployment → Source**, selecciona **GitHub Actions** con una cuenta administradora. Activa **Enforce HTTPS** si la opción está disponible y desactivada.
+2. GitHub requiere que `.github/workflows/deploy-pages.yml` exista en la rama predeterminada para habilitar la ejecución manual. Mientras el archivo exista solo en la rama experimental del PR #1, la publicación queda pendiente. La incorporación del workflow a la rama predeterminada requiere una autorización separada.
+3. Una vez habilitado el workflow, abre **Actions → Deploy Spectra Lab to Pages → Run workflow**, selecciona `feature/lab-a-arch-web` y ejecuta el despliegue. Si GitHub limita el entorno `github-pages` a ciertas ramas, autoriza específicamente `feature/lab-a-arch-web` en **Settings → Environments → github-pages → Deployment branches and tags** y conserva las demás reglas.
+4. Confirma que el job `deploy` finalizó correctamente. Abre la URL HTTPS con la barra final y consulta [revision.json](https://andres0203.github.io/Spectra/revision.json). El campo `commit` debe coincidir con el SHA completo de la ejecución y `revisionState` debe ser `clean`. El artefacto contiene los archivos versionados de `lab/` y ese metadato generado.
+5. En el navegador, comprueba `window.isSecureContext === true` y la carga de los módulos, el AudioWorklet, el manifest y los iconos bajo `/Spectra/`. Durante una captura de prueba, comprueba que las solicitudes de la app son lecturas de archivos del mismo origen. Las mediciones se descargan de forma local desde la app.
+
+## Preparar una versión local
 
 Usa Node.js 24 LTS. Desde la raíz del repositorio, ejecuta `npm run check` y `npm test`. El proyecto prescinde de dependencias de ejecución e instalación de paquetes.
 
@@ -12,7 +22,7 @@ En una máquina accesible desde el iPad, con un certificado y clave ya disponibl
 HOST=0.0.0.0 PORT=3000 SPECTRA_TLS_CERT=/ruta/cert.pem SPECTRA_TLS_KEY=/ruta/key.pem npm run dev
 ```
 
-Abre la raíz HTTPS del host en Safari, con el puerto elegido. La app no requiere un service worker. Si usas infraestructura estática autorizada, sirve el contenido de `lab/` y prepara `revision.json` en el directorio servido con `commit` (SHA de 40 caracteres) y `revisionState` (`clean` o `dirty`). El servidor incluido genera ese archivo virtual al arrancar. Reinícialo tras cambiar de revisión. Comprueba en la pantalla y el JSON que el SHA corresponde a `git rev-parse HEAD` y que la revisión figura limpia. La infraestructura HTTPS compartida queda pendiente de disponibilidad.
+Abre la raíz HTTPS del host en Safari, con el puerto elegido. La app no requiere un service worker. Si usas infraestructura estática autorizada, sirve el contenido de `lab/` y prepara `revision.json` en el directorio servido con `commit` (SHA de 40 caracteres) y `revisionState` (`clean` o `dirty`). El servidor incluido genera ese archivo virtual al arrancar. Reinícialo tras cambiar de revisión. Comprueba en la pantalla y el JSON que el SHA corresponde a `git rev-parse HEAD` y que la revisión figura limpia.
 
 ## Preparar el iPad
 
