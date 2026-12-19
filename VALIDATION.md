@@ -1,6 +1,6 @@
-# Spectra Lab — protocolo preliminar
+# Spectra Lab — protocolo experimental aprobado
 
-Pendiente de aprobación y ejecución. Dispositivo: iPad Pro 12,9 quinta generación. Registrar versión de iPadOS, navegador, modo instalado, orientación y montaje.
+Definición aprobada; ejecución pendiente. Dispositivo: iPad Pro 12,9 quinta generación. Registrar versión de iPadOS, navegador, modo instalado, orientación y montaje.
 
 | ID | Prueba | Evidencia |
 |---|---|---|
@@ -13,7 +13,7 @@ Pendiente de aprobación y ejecución. Dispositivo: iPad Pro 12,9 quinta generac
 | LAB-07 | FFT | Rendimiento multirresolución, pérdida de bloques y latencia |
 | LAB-08 | Gráficos | FPS y estabilidad |
 | LAB-09 | Recursos | Batería, temperatura observable y memoria cuando esté disponible |
-| LAB-10 | Continuidad | Objetivo de ocho horas en primer plano, registro de discontinuidades |
+| LAB-10 | Continuidad | Objetivo de cuatro horas en primer plano, registro de discontinuidades |
 | LAB-11 | Interrupciones | Bloqueo, cambio de app, permisos y recuperación |
 | LAB-12 | Offline | Instalación HTTPS y arranque sin red tras cachear |
 
@@ -31,7 +31,7 @@ No provocar feedback ni exposición elevada deliberadamente. Usar señales contr
 - D15: diferir SPL absoluto hasta disponer de referencia válida.
 Instrumentación: iPadOS 27.2.1 reportado; MM 1 con archivo individual pendiente de inspección; PA con y sin público; sin sonómetro ni calibrador. Scarlett 6i6/Apollo Twin como alternativas de referencia. No verificar 100–103 dBA sin referencia absoluta.
 Bloques: 00.1.1 metodología (cerrado); 00.1.2 captura/muestreo (LAB-01/02); 00.1.3 procesamiento (03); 00.1.4 linealidad (04); 00.1.5 saturación (05); 00.1.6 respuesta (06); 00.1.7 SPL (13); 00.1.8 DSP (07); 00.1.9 gráficos (08); 00.1.10 feedback (14); 00.1.11 recursos/continuidad (09/10); 00.1.12 interrupciones/offline (11/12); 00.1.13 consolidación.
-Ninguna prueba ejecutada. Umbrales pendientes de aprobación por bloque. Arquitectura y Stitch pendientes de puerta experimental.
+Ninguna prueba ejecutada. Consultar criterios consolidados al final. Arquitectura y Stitch pendientes de puerta experimental.
 
 ## 00.1.2 — Captura y muestreo (aprobado 2026-12-18)
 - D16: getUserMedia y Web Audio API como vía experimental.
@@ -81,3 +81,29 @@ LAB-04.2: 31,5/63/125/250/500/1000/2000/4000/8000/12500/16000 Hz, escalones 5 dB
 LAB-04.3: bajo/medio/alto en ambos sentidos y retorno desde extremos; histéresis, retorno y deriva <=0,5 dB; registrar recuperación.
 LAB-04.4: ráfagas seno/ruido rosa, kick/snare/percusión grabados y multitonos modulados; 10/50/100/500/1000 ms; alinear envolventes en banda común; error relativo pico y crest factor <=2 dB, energía <=1,5 dB, atenuación posterior <=0,5 dB; registrar recuperación.
 LAB-04.5: tres repeticiones por condición: misma sesión, reinicio app, Safari, PWA, iPad y días distintos; tolerancia 0,5 dB misma sesión/reinicio app, 1 dB reinicio dispositivo/entre días. Sin pruebas ejecutadas ni referencia absoluta.
+
+## Consolidación aprobada — 2026-12-18
+La definición experimental está cerrada; ninguna prueba física ejecutada. Cuatro horas sustituyen cualquier objetivo anterior de ocho horas. Los candidatos de producto no son requisitos de implementación.
+### 00.1.5 — LAB-05
+D44 distinguir saturación analógica/digital/limitación; D45 clipping y mesetas; D46 THD frente a referencia; D47 IMD; D48 crest factor; D49 zonas lineal/precaución/comprometida/inválida; D50 estadísticas pasivas en conciertos; D51 monitor de integridad; D52 invalidar mediciones afectadas; D53 margen digital no equivale a margen acústico; D54 suspender recomendaciones ante señal comprometida.
+Registrar picos PCM, true peak estimado, clipping, muestras consecutivas y tiempo; bandas digitales -12/-6/-3/-1 dBFS diagnósticas. Tonos 63–8000 Hz, THD/THD+N y armónicos dentro de banda, IMD 60+7000 y 1000+1200 Hz y multitono; umbrales THD 1/3/5% diagnósticos, IMD pendiente. Crest factor 3/6/9/12/15/18 dB; error pico/crest <=2 dB, energía <=1,5 dB. Comparar referencia simultánea. Estados válido/precaución/sospechoso/inválido/desconocido independientes de calibración. No provocar sobrecarga acústica deliberada.
+### 00.1.6 — LAB-06
+D55 archivo individual MM1; D56 validar importación Hz/dB TXT/CSV/CAL/FRD, signo, serie e interpolación log; D57 rosa/barrido/multitono; D58 geometría simultánea/secuencial/multiposición; D59 suavizado; D60 corrección positiva inicial máxima 12 dB; D61 no extrapolar; D62 validación independiente; D63 perfiles por montaje/orientación; D64 corrección espectral primero; D65 revalidar cambios OS/captura; D66 mostrar rango válido.
+Rosa 60 s, tres repeticiones, FFT8192/16384 Hann 75% candidato; comparar referencia corregida menos iPad; suavizado crudo, 1/48,1/24,1/12,1/6,1/3. Validar con señales, niveles y sesiones independientes. Residuo objetivo ±3 dB 20–63 Hz, ±2 63–125, ±1,5 125–8000, ±2 8000–16000; 16–20 kHz exploratorio; repetibilidad <=1 dB. Documentar SNR, geometría, banda y metadatos. Archivo pendiente de inspección.
+### 00.1.7 — LAB-13 condicionado
+D67 A/C/Z; D68 Fast/Slow/Peak/Leq; D69 ventanas simultáneas; D70 validación matemática primero; D71 referencia calibrada compatible; D72 no SPL absoluto sin referencia; D73 ±1,5 dB; D74 percentiles; D75 LCeq-LAeq; D76 referencias FOH configurables; D77 distinguir exposición; D78 cobertura válida; D79 no conformidad IEC.
+Fast 125 ms, Slow 1 s, integración energética; ventanas 1/10/30 s,1/5/15/30/60 min y sesión. Objetivos digitales ponderación ±0,1 dB, Leq ±0,05, F/S ±0,2, pico ±0,1, energía larga ±0,1. Transferencia K=Lref-LiPad con ponderación común. Validar rango con referencia, sin elevar exposición deliberadamente; niveles altos solo observación de trabajo normal. 100–103 dBA referencia operativa, no nivel seguro. Huecos no son silencio; informar cobertura. Sin calibrador/sonómetro, SPL absoluto BLOQUEADO.
+### 00.1.8 — LAB-07 candidatos
+D80 FFT512–32768 (65536 exploratoria); D81 multiresolución; D82 STFT candidata; D83 ventanas; D84 ganancia coherente/ENBW; D85 solapamiento; D86 bandas fraccionales; D87 promedios; D88 pruebas sintéticas; D89 JS/WASM; D90 captura primero; D91 degradación adaptativa; D92 local/offline; D93 distinguir resolución/actualización/estimación.
+Comparar Hann, rectangular, Hamming, Blackman, BH, Flat Top, Kaiser, Tukey; overlap 0/50/75/87,5%; bandas por integración energética, no interpolación. Pruebas tonos centrados/off-bin, multitono, impulso, ruido, barrido, silencio; RMS/Parseval <=0,05 dB, frecuencia interpolada <=0,1%, bandas/crest <=0,1 dB. RTA >=30 análisis/s, cero pérdidas detectadas, latencia medida, margen de procesamiento. JS/WASM/Workers/AudioWorklet candidatos, no arquitectura cerrada.
+### 00.1.9–10
+D94–D126 aprobadas conceptualmente y aplazadas: consultar BACKLOG.md. LAB-08 solo RTA y espectrograma básicos para viabilidad: Canvas2D/WebGL2 candidatos, medir FPS, latencia, memoria y continuidad; objetivo 60 FPS, mínimo 30; P95 frame <=33,33 ms para 30 FPS, latencia gráfica adicional P95 <=100 ms. LAB-14 no se implementa en esta fase.
+### 00.1.11 — LAB-09/10
+D127 carga/duración progresiva; D128 cuatro horas en primer plano; D129 batería y alimentación externa; D130 métricas observables; D131 captura prioritaria; D132 concierto real; D133 no exigir cuatro horas solo batería.
+Carga: reposo 30 min, captura/RMS 30 min, RTA 60 min, RTA/espectrograma 60 min, más integración energética 120 min. Duración 15/30/60/120/240 min y concierto completo. Registrar brillo, alimentación, ambiente, batería manual si necesario, tiempos DSP, FPS, latencia, continuidad, errores y memoria/temperatura solo si observables. Cero bloqueos, reinicios, pérdidas detectadas, interrupciones no registradas o corrupción; >=30 FPS y >=30 análisis/s; sin degradación térmica que comprometa captura ni crecimiento injustificado de memoria observable; exportación correcta.
+### 00.1.12 — LAB-11/12
+D134 Safari/PWA separados; D135 segundo plano no obligatorio; D136 registrar interrupciones; D137 invalidar intervalos; D138 recuperación automática/manual; D139 Wake Lock y alternativa manual; D140 offline tras instalación; D141 persistencia; D142 exportación offline; D143 cuatro horas offline.
+Tres repeticiones de bloqueo/desbloqueo, cambio app/regreso, centro control, notificaciones, orientación, cargador, Bluetooth, permisos, recarga, cierre forzado, modo avión. Detectar 100% eventos observables; recuperación automática <=3 s cuando permitida, manual <=5 s desde acción; cero intervalos inválidos presentados válidos; conservar configuración guardada. Wake Lock con batería/cargador y regreso, alternativa ajuste manual. Offline: instalación inicial HTTPS, arranque cacheado, pérdida/regreso red, modo avión, DSP/exportación, reapertura/reinicio, cuatro horas. Persistencia: escritura/lectura, cierre inesperado, reinicio, falta espacio, actualización, exportación JSON/CSV; almacenamiento local no respaldo garantizado.
+### 00.1.13 — Puerta de viabilidad
+D144 laboratorio mínimo; D145 cinco entregas; D146 revisar cada una antes de siguiente; D147 viabilidad parcial; D148 SPL no bloquea espectral; D149 aplazar arquitectura DSP/gráficos/ML; D150 Stitch bloqueado; D151 no compras antes de primeras pruebas; D152 evidencia obligatoria; D153 aprobación del usuario antes del producto.
+V01 captura LAB01; V02 muestreo LAB02; V03 procesamiento LAB03; V04 linealidad <=1 dB LAB04; V05 saturación en FOH LAB05; V06 banda corregible LAB06; V07 repetibilidad entre sesiones <=1 dB LAB04/06; V08 SPL ±1,5 dB condicionado LAB13; V09 exactitud DSP LAB07; V10 >=30 FPS LAB08; V11 cuatro horas LAB09/10; V12 recuperación LAB11; V13 offline LAB12. Estados PASS/FAIL/INCONCLUSO/BLOQUEADO. No inferir aprobación de evidencia insuficiente. Evaluar alternativa nativa si limitación web, reconsiderar micrófonos internos si física, reducir gráficos si necesario. Entregas LAB-A captura; B integridad; C frecuencia; D DSP/gráficos básicos; E estabilidad/offline. Cada entrega rama/PR, pruebas, instrucciones físicas y revisión antes de siguiente.
