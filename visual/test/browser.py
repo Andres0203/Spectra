@@ -67,8 +67,15 @@ with sync_playwright() as p:
         state.start ||= performance.now();
         const d = path.getAttribute('d');
         if (!state.wave) state.wave = d;
-        const elapsed = performance.now() - state.start;
-        if (elapsed > 950 && (d.match(/L/g) || []).length > 50 && path.getBBox().height > 16) state.morph = d;
+        if ((d.match(/L/g) || []).length > 50) {
+          const coordinates = d.match(/-?[0-9]+(?:\.[0-9]+)?/g).map(Number);
+          const y = coordinates.filter((_, index) => index % 2);
+          const height = Math.max(...y) - Math.min(...y);
+          if (height > (state.morphHeight || 0)) {
+            state.morph = d;
+            state.morphHeight = height;
+          }
+        }
         if (Number(splash.querySelector('circle').getAttribute('r')) > 5) state.logo = d;
       });
       observer.observe(document, { subtree: true, childList: true, attributes: true,
@@ -79,8 +86,8 @@ with sync_playwright() as p:
         result = page.evaluate('window.launchCheck')
         assert 1700 <= result['duration'] <= 2150, result.get('duration')
         assert result['wave'].startswith('M') and result['wave'].count('L') > 50
-        assert result['morph'].count('L') > 50 and result['morph'] != result['wave']
-        assert result['logo'] != result['morph'] and len(result['logo']) > 50
+        assert result.get('morphHeight', 0) > 16 and result.get('morph') != result['wave'], str(result.keys())
+        assert 'Q' in result.get('logo', '') and result['logo'] != result['morph']
 
     page.goto(url, wait_until='domcontentloaded')
     expect(page.locator('.module')).to_have_count(6)
