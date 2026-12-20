@@ -190,7 +190,11 @@ export class Dialogs {
       refresh();
       this.actions(body, [
         ['Agregar punto', () => { draft.stops.push({ color: '#00BFEF', position: .5 }); draw(); }, draft.stops.length >= 16],
-        ['Restaurar', () => { draft = defaultAppearance(module.floating); draw(); }],
+        ['Restaurar', () => {
+          const defaults = defaultAppearance(module.floating);
+          Object.assign(draft, { stops: defaults.stops, direction: defaults.direction, interpolation: defaults.interpolation });
+          draw();
+        }],
         ['Cancelar', () => this.module(module.id)],
         ['Aplicar', () => { this.update(module, 'appearance', { ...draft, palette: 'Custom' }); this.module(module.id); }, false, 'primary'],
       ]);
