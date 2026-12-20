@@ -69,15 +69,40 @@ with sync_playwright() as p:
         (await Promise.all(manifest.icons.map(icon => fetch(new URL(icon.src, url))))).every(response => response.ok);
     }""")
     assert page.evaluate("""async () => {
-      const icon = document.querySelector('link[rel=apple-touch-icon]');
-      const url = new URL(icon.href);
-      const image = new Image();
-      image.src = url.href;
-      await image.decode();
-      const manifest = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
-      return url.pathname.startsWith('/Spectra/visual/') && image.width === 180 && image.height === 180 &&
-        manifest.display_override.includes('standalone') && getComputedStyle(document.querySelector('.wordmark .logo')).maskImage !== 'none';
-    }"""), 'Apple icon or the in-app mark did not load'
+      const manifestURL = document.querySelector('link[rel=manifest]').href;
+      const manifest = await (await fetch(manifestURL)).json();
+      const mark = document.querySelector('.wordmark .logo');
+      const assets = [
+        [mark.src, 32, false],
+        [document.querySelector('link[rel=apple-touch-icon]').href, 180, true],
+        ...manifest.icons.map(icon => [new URL(icon.src, manifestURL).href, parseInt(icon.sizes), true])
+      ];
+      for (const [url, size, opaque] of assets) {
+        if (!new URL(url).pathname.startsWith('/Spectra/visual/assets/spectra-')) return false;
+        const response = await fetch(url);
+        if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/png')) return false;
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        if (image.naturalWidth !== size || image.naturalHeight !== size) return false;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, size, size).data;
+        let cyan = 0, white = 0, clear = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] < 250) clear++;
+          else if (pixels[i] < 40 && pixels[i + 1] > 170 && pixels[i + 2] > 200) cyan++;
+          else if (pixels[i] > 180 && pixels[i + 1] > 180 && pixels[i + 2] > 180) white++;
+        }
+        if (cyan < size * size * .07 || (opaque && (white < size * size * .01 || clear))) return false;
+      }
+      const rect = mark.getBoundingClientRect();
+      return rect.width >= 12 && rect.height >= 12 &&
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === mark &&
+        getComputedStyle(mark).visibility === 'visible';
+    }"""), 'The displayed brand and PNG icons must contain the cyan mark at the correct size and MIME'
     card = page.locator('.dock .module[data-type=rta]').first
     card.get_by_role('button', name='Menú de RTA').click()
     page.get_by_role('button', name='Module', exact=True).click()
@@ -202,9 +227,46 @@ with sync_playwright() as p:
     handle = card.locator('.resize').bounding_box()
     page.mouse.move(handle['x'] + 20, handle['y'] + 20)
     page.mouse.down()
-    page.mouse.move(handle['x'] - 110, handle['y'] + 120, steps=7)
+    page.mouse.move(handle['x'] - 110, handle['y'] + 20, steps=7)
     page.mouse.up()
     assert card.evaluate("(el) => el.style.getPropertyValue('--span')") != '6'
+    # Physical iPad reproduction: two meters share the upper row with the RTA.
+    page.locator('#workspace-picker').click()
+    page.get_by_role('button', name='Custom', exact=True).click()
+    for name in ['SPL Meter', 'SPL Meter', 'RTA']:
+        page.locator('#add').click()
+        page.locator('dialog').get_by_role('button', name=name).click()
+    custom_rta = page.locator('.dock .module[data-type=rta]')
+    upper = page.locator('.dock .module[data-type=meter]').first.bounding_box()
+    before = custom_rta.bounding_box()
+    assert before['x'] > upper['x'] and before['y'] == upper['y']
+    for _ in range(2):
+        page.locator('.dock .module[data-type=meter]').first.locator('.module-menu').click()
+        page.get_by_role('button', name='Module', exact=True).click()
+        page.get_by_role('button', name='Float', exact=True).click()
+    expect(page.locator('.dock > *')).to_have_count(1)
+    assert custom_rta.bounding_box() == before, 'Floating cannot move an existing docked card'
+    move_window(custom_rta, upper['x'], upper['y'])
+    assert abs(custom_rta.bounding_box()['x'] - upper['x']) < 1, 'The RTA must be draggable into the released cells'
+    custom_rta.locator('.module-menu').click()
+    page.get_by_role('button', name='Module', exact=True).click()
+    width = page.get_by_label('Ancho en columnas')
+    width.fill('12')
+    width.press('Tab')
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
+    expanded = custom_rta.bounding_box()
+    assert expanded['width'] > before['width'] * 1.8 and expanded['y'] == before['y']
+    page.locator('.floats .module[data-type=meter]').last.locator('.module-menu').click()
+    page.get_by_role('button', name='Module', exact=True).click()
+    page.get_by_role('button', name='Dock', exact=True).click()
+    docked_meter = page.locator('.dock .module[data-type=meter]')
+    assert docked_meter.bounding_box()['y'] >= expanded['y'] + expanded['height']
+    assert custom_rta.bounding_box() == expanded
+    page.locator('#workspace-picker').click()
+    page.get_by_role('button', name='Compactar distribución', exact=True).click()
+    expect(page.locator('dialog')).to_be_hidden()
+    page.locator('#workspace-picker').click()
+    page.get_by_role('button', name='FOH Master', exact=True).click()
     page.locator('#settings').click()
     page.get_by_label('Tema').select_option('daylight')
     page.get_by_role('button', name='Calibración SPL', exact=True).click()
@@ -240,6 +302,15 @@ with sync_playwright() as p:
     page.locator('#reveal').click()
     expect(page.locator('#toolbar')).to_be_visible()
     page.wait_for_function('navigator.serviceWorker.controller !== null')
+    assert page.evaluate("""async () => {
+      const { scope } = await navigator.serviceWorker.ready;
+      const version = (await caches.keys()).find(name => name.startsWith('spectra-visual:' + scope + ':'));
+      const cache = await caches.open(version);
+      const requests = await cache.keys();
+      return ['spectra-mark-v3.png', 'spectra-touch-v3.png', 'spectra-icon-v3-192.png', 'spectra-icon-v3-512.png']
+        .every(name => requests.some(request => request.url === scope + 'assets/' + name)) &&
+        !requests.some(request => request.url.endsWith('/assets/apple-touch-icon.png'));
+    }"""), 'The active service worker must cache the versioned graphics'
     if pages_root:
         assert page.evaluate("""async () => {
           const registration = await navigator.serviceWorker.ready;

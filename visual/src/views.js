@@ -1,3 +1,4 @@
+import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
 import { drawChart, frequencyLabel } from './charts.js';
 import { clamp, cssGradient } from './gradient.js';
 import { absoluteLevel, frameLabels, noSignal, sourceFrame } from './providers.js';
@@ -15,7 +16,7 @@ export class Views {
   constructor({ workspace, root, dock, floats, full, onMenu, onFrame, commit, persist }) {
     Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFrame, commit, persist });
     this.resize = new ResizeObserver(entries => {
-      if (entries.some(entry => entry.target === root)) this.position();
+      if (entries.some(entry => entry.target === root)) { this.position(); this.placeDock(); }
       for (const entry of entries) {
         const view = this.views.get(entry.target.dataset.module);
         if (view) view.dirty = true;
@@ -100,9 +101,6 @@ export class Views {
       view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
       card.append(graph, foot);
     }
-    const slot = element('div', 'dock-slot');
-    slot.setAttribute('aria-hidden', 'true');
-    view.slot = slot;
     const resize = button('', null, 'resize');
     resize.setAttribute('aria-label', 'Redimensionar ' + module.name);
     card.append(resize);
@@ -128,7 +126,6 @@ export class Views {
       this.resize.unobserve(view.card);
       this.visibility.unobserve(view.card);
       view.card.remove();
-      view.slot.remove();
       this.views.delete(id);
       this.frozen.delete(id);
     }
@@ -142,11 +139,6 @@ export class Views {
       this.views.set(module.id, view);
       const destination = module.id === max ? this.full : module.floating ? this.floats : this.dock;
       contents.get(destination).push(view.card);
-      if ((module.floating && module.dockSlot) || (!module.floating && module.id === max)) {
-        view.slot.style.setProperty('--span', module.span);
-        view.slot.style.setProperty('--rows', module.rows);
-        contents.get(this.dock).push(view.slot);
-      }
       view.card.classList.toggle('is-max', module.id === max);
       view.card.classList.toggle('frozen', this.frozen.has(module.id));
       view.card.style.setProperty('--span', module.span);
@@ -165,6 +157,8 @@ export class Views {
       view.sub.textContent = this.frozen.has(module.id) ? 'Freeze' : detail[module.type] ?? '';
       view.dirty = true;
     }
+    const grid = this.workspace.layout(this.columns());
+    contents.get(this.dock).sort((a, b) => inDockOrder(grid.get(a.dataset.module), grid.get(b.dataset.module)));
     for (const [container, children] of contents) {
       children.forEach((child, index) => {
         const current = container.children[index];
@@ -176,9 +170,28 @@ export class Views {
     }
     this.applyStack();
     this.position();
+    this.placeDock();
     const style = getComputedStyle(document.documentElement);
     this.theme = Object.fromEntries(['grid', 'plot', 'muted'].map(key => [key, style.getPropertyValue('--' + key).trim()]));
     this.schedule();
+  }
+
+  columns() {
+    return matchMedia('(max-width: 620px)').matches ? 1 : dockColumns;
+  }
+
+  placeDock() {
+    for (const [id, box] of this.workspace.layout(this.columns())) {
+      const card = this.views.get(id)?.card;
+      if (card?.parentElement === this.dock) this.applyDockBox(card, box);
+    }
+  }
+
+  applyDockBox(card, box) {
+    card.style.setProperty('--col', box.column + 1);
+    card.style.setProperty('--row', box.row + 1);
+    card.style.setProperty('--span', box.span);
+    card.style.setProperty('--rows', box.rows);
   }
 
   applyStack() {
@@ -273,9 +286,13 @@ export class Views {
     const area = this.area();
     const box = floatingBox(module.rect, area);
     const width = card.offsetWidth, height = card.offsetHeight;
-    const initialSpan = module.span, initialRows = module.rows;
-    const rowUnit = parseFloat(getComputedStyle(this.dock).gridAutoRows) + 8 || 70;
-    const changes = { box, span: initialSpan, rows: initialRows, target: null, moved: false };
+    const columns = this.columns();
+    const grid = this.workspace.layout(columns);
+    const dock = grid.get(id);
+    const rowUnit = (height + 8) / module.rows;
+    const columnUnit = (this.dock.clientWidth + 8) / columns;
+    const scrollTop = this.dock.scrollTop;
+    const changes = { box, dock, swap: null, moved: false };
     card.classList.add('dragging');
     const move = e => {
       if (e.pointerId !== event.pointerId) return;
@@ -289,18 +306,24 @@ export class Views {
             height: clamp(box.height + dy, Math.min(92, box.height), area.height - box.top) };
         this.applyBox(card, changes.box);
       } else if (kind === 'size') {
-        const column = (this.dock.clientWidth + 8) / 12;
-        changes.span = clamp(initialSpan + Math.round(dx / column), 1, 12);
-        changes.rows = clamp(initialRows + Math.round(dy / rowUnit), 2, 12);
-        card.style.setProperty('--span', changes.span);
-        card.style.setProperty('--rows', changes.rows);
+        const span = clamp(dock.span + Math.round(dx / columnUnit), 1, columns - dock.column);
+        const rows = clamp(dock.rows + Math.round(dy / rowUnit), 2, 12);
+        const next = { ...dock, span, rows };
+        if (fitsDock(next, grid, columns, [id])) {
+          changes.dock = next;
+          this.applyDockBox(card, next);
+        }
       } else {
-        changes.target?.classList.remove('drop-target');
-        const hover = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dock .module');
-        changes.target = hover && hover !== card ? hover : null;
-        changes.target?.classList.add('drop-target');
+        const next = { ...dock,
+          column: clamp(dock.column + Math.round(dx / columnUnit), 0, columns - dock.span),
+          row: clamp(dock.row + Math.round((dy + this.dock.scrollTop - scrollTop) / rowUnit), 0, 2048),
+        };
         card.style.transform = 'translate(' + clamp(dx, -width / 4, width / 4) + 'px,' + clamp(dy, -height / 4, height / 4) + 'px)';
         card.style.pointerEvents = 'none';
+        const hovered = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dock .module')?.dataset.module;
+        const other = grid.get(hovered);
+        changes.swap = hovered !== id && other?.span === dock.span && other.rows === dock.rows ? hovered : null;
+        changes.dock = changes.swap || fitsDock(next, grid, columns, [id]) ? next : dock;
       }
     };
     const finish = e => {
@@ -309,14 +332,14 @@ export class Views {
       target.removeEventListener('lostpointercapture', finish);
       target.removeEventListener('pointerup', finish);
       target.removeEventListener('pointercancel', finish);
-      changes.target?.classList.remove('drop-target');
       card.classList.remove('dragging');
       card.style.pointerEvents = '';
       card.style.transform = '';
       if (e.type === 'pointerup' && this.workspace.editing && (changes.moved || module.floating)) {
         if (module.floating) this.workspace.setBox(id, changes.box, area);
-        else if (kind === 'size') this.workspace.resizeDock(id, changes.span, changes.rows);
-        else if (changes.target) this.workspace.reorder(id, changes.target.dataset.module);
+        else if (kind === 'size') this.workspace.resizeDock(id, columns === 1 ? module.span : changes.dock.span, changes.dock.rows, columns);
+        else if (changes.swap) this.workspace.reorder(id, changes.swap, columns);
+        else this.workspace.moveDock(id, changes.dock.column, changes.dock.row, columns);
       }
       this.commit();
     };

@@ -72,6 +72,9 @@ export class Dialogs {
           this.commit();
           this.dialog.close();
         }, () => this.workspaces())],
+        ['Compactar distribución', () => {
+          workspace.compact(this.views.columns()); this.commit(); this.dialog.close();
+        }, !workspace.editing],
         ['Restablecer layout', () => this.show('Restablecer layout', contents => {
           contents.append(element('p', 'muted', 'Se recuperará la distribución inicial de este workspace.'));
           this.actions(contents, [['Cancelar', () => this.workspaces()], ['Restablecer', () => {
@@ -288,17 +291,28 @@ export class Dialogs {
       ]);
     }
     if (workspace.editing && !module.floating) {
-      const docked = workspace.current.modules.filter(item => !item.floating);
-      const index = docked.indexOf(module);
-      this.actions(body, [
-        ['Mover antes', layout(() => workspace.reorder(id, docked[index - 1]?.id)), index <= 0],
-        ['Mover después', layout(() => workspace.reorder(id, docked[index + 2]?.id)), index === docked.length - 1],
-      ]);
-      body.append(field('Ancho en columnas', numeric('number', module.span, span => {
-        workspace.resizeDock(id, span, module.rows); this.commit();
-      }, { min: 1, max: 12 })), field('Alto en filas', numeric('number', module.rows, rows => {
-        workspace.resizeDock(id, module.span, rows); this.commit();
-      }, { min: 2, max: 12 })));
+      const columns = this.views.columns();
+      const box = workspace.layout(columns).get(id);
+      const position = (column, row) => {
+        if (!workspace.moveDock(id, column, row, columns)) this.notify('La ubicación está ocupada o fuera de la cuadrícula.');
+        this.commit(); this.module(id, 'Module');
+      };
+      const resize = (span, rows) => {
+        if (!workspace.resizeDock(id, span, rows, columns)) this.notify('No hay espacio libre para ese tamaño.');
+        this.commit(); this.module(id, 'Module');
+      };
+      const columnInput = numeric('number', box.column + 1, () => {}, { min: 1, max: columns, required: true });
+      const rowInput = numeric('number', box.row + 1, () => {}, { min: 1, max: 2049, required: true });
+      if (columns > 1) body.append(field('Columna', columnInput));
+      body.append(field('Fila', rowInput));
+      this.actions(body, [['Mover a esta celda', () => {
+        if (columnInput.reportValidity() && rowInput.reportValidity()) {
+          position(columnInput.valueAsNumber - 1, rowInput.valueAsNumber - 1);
+        }
+      }]]);
+      if (columns > 1) body.append(field('Ancho en columnas',
+        numeric('number', module.span, span => resize(span, module.rows), { min: 1, max: columns })));
+      body.append(field('Alto en filas', numeric('number', module.rows, rows => resize(module.span, rows), { min: 2, max: 12 })));
     }
   }
 

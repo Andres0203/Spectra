@@ -42,9 +42,10 @@ test('Edit moves and resizes docked instances and clamps floating geometry', () 
   workspace.setMode('edit');
   const first = workspace.current.modules[0], second = workspace.current.modules[1];
   workspace.reorder(second.id, first.id);
-  assert.equal(workspace.current.modules[0], second);
-  workspace.resizeDock(first.id, 18, 1);
-  assert.deepEqual([first.span, first.rows], [12, 2]);
+  assert.equal(workspace.layout().get(second.id).column, 0);
+  assert.equal(workspace.resizeDock(first.id, 18, 1), false);
+  assert.equal(workspace.resizeDock(first.id, 4, 2), true);
+  assert.deepEqual([first.span, first.rows], [4, 2]);
   workspace.float(first.id);
   assert.equal(first.config.appearance.background, .82);
   const area = { width: 800, height: 560 };
@@ -53,7 +54,7 @@ test('Edit moves and resizes docked instances and clamps floating geometry', () 
   assert.deepEqual(floatingBox(first.rect, { width: 220, height: 90 }), { left: 0, top: 0, width: 220, height: 90 });
   workspace.float(first.id);
   assert.equal(first.floating, false);
-  assert.equal(first.span, 12);
+  assert.equal(first.span, 4);
 });
 
 test('workspace presets, custom reset, theme, layout and configuration survive reload', () => {
@@ -130,7 +131,69 @@ test('floating order is independent of dock order and survives recovery', () => 
   assert.ok(restored.find(windows[0].id).z > restored.find(windows[2].id).z);
   restored.setMode('edit');
   restored.float(ids[0]);
-  assert.equal(restored.find(ids[0]).dockSlot, true);
+  assert.equal(restored.layout().has(ids[0]), false);
   restored.float(ids[0]);
   assert.deepEqual(restored.current.modules.map(item => item.id), ids);
+});
+
+
+test('floating top meters releases their cells; the RTA can move and widen without shifting neighbours', () => {
+  const workspace = new Workspace();
+  workspace.select('custom');
+  workspace.setMode('edit');
+  const meters = [workspace.add('meter'), workspace.add('meter')];
+  const rta = workspace.add('rta');
+  const target = workspace.add('target');
+  assert.ok(workspace.moveDock(target.id, 0, 4));
+  const targetBefore = workspace.layout().get(target.id);
+  assert.equal(workspace.layout().get(rta.id).column, 6);
+  assert.equal(workspace.moveDock(rta.id, 0, 0), false);
+  meters.forEach(meter => workspace.float(meter.id));
+  assert.equal(workspace.layout().has(meters[0].id), false);
+  assert.equal(workspace.layout().get(rta.id).column, 6);
+  assert.ok(workspace.moveDock(rta.id, 0, 0));
+  assert.ok(workspace.resizeDock(rta.id, 12, 4));
+  assert.deepEqual(workspace.layout().get(target.id), targetBefore);
+  workspace.float(meters[0].id);
+  assert.ok(workspace.layout().get(meters[0].id).row >= 4);
+  const persisted = new Workspace(recover(JSON.parse(JSON.stringify(workspace.data))));
+  assert.deepEqual(persisted.layout().get(rta.id), { column: 0, row: 0, span: 12, rows: 4 });
+});
+
+test('old slot flags are ignored and compaction is opt-in in Edit', () => {
+  const workspace = new Workspace();
+  const [rta, target] = workspace.current.modules;
+  const legacy = JSON.parse(JSON.stringify(workspace.data));
+  const floater = legacy.layouts.foh.modules.find(module => module.floating);
+  floater.dockSlot = true;
+  const restored = new Workspace(recover(legacy));
+  assert.equal(restored.layout().has(floater.id), false);
+  restored.setMode('edit');
+  assert.ok(restored.moveDock(rta.id, 0, 15));
+  restored.setMode('live');
+  restored.compact();
+  assert.equal(restored.layout().get(rta.id).row, 15);
+  assert.equal(restored.layout().get(target.id).row, 0);
+  restored.setMode('edit');
+  restored.compact();
+  assert.ok(restored.layout().get(rta.id).row < 15);
+});
+
+test('legacy top placeholders migrate to free cells without moving pinned neighbours', () => {
+  const workspace = new Workspace();
+  workspace.select('custom');
+  workspace.setMode('edit');
+  const meters = [workspace.add('meter'), workspace.add('meter')];
+  const rta = workspace.add('rta');
+  const legacy = JSON.parse(JSON.stringify(workspace.data));
+  for (const module of legacy.layouts.custom.modules) {
+    delete module.dock;
+    delete module.narrowDock;
+    if (module.type === 'meter') Object.assign(module, { floating: true, dockSlot: true });
+  }
+  const restored = new Workspace(recover(legacy));
+  assert.deepEqual(restored.layout().get(rta.id), { column: 6, row: 0, span: 6, rows: 4 });
+  assert.ok(meters.every(meter => !restored.layout().has(meter.id)));
+  assert.ok(restored.moveDock(rta.id, 0, 0));
+  assert.ok(restored.resizeDock(rta.id, 12, 4));
 });

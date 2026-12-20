@@ -1,3 +1,4 @@
+import { dockColumns, dockKey, dockLayout, dockSize, fitsDock, inDockOrder } from './dock-grid.js';
 import { clamp, number } from './gradient.js';
 import { cleanName, knownType, normalizeConfig, registry } from './registry.js';
 
@@ -25,6 +26,9 @@ export const presets = {
 
 const id = () => globalThis.crypto.randomUUID?.() ??
   Array.from(globalThis.crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
+const normalizeDock = value => Number.isInteger(value?.column) && Number.isInteger(value?.row) &&
+  value.column >= 0 && value.column < dockColumns && value.row >= 0 && value.row <= 2048
+  ? { column: value.column, row: value.row } : null;
 const rectDefaults = { x: 1, y: .88, width: 174, height: 126 };
 const normalizeRect = rect => ({
   x: number(rect?.x, rectDefaults.x, 0, 1), y: number(rect?.y, rectDefaults.y, 0, 1),
@@ -35,7 +39,7 @@ const normalizeRect = rect => ({
 export function createInstance(type, options = {}) {
   return {
     id: id(), type, name: cleanName(options.name, registry[type].title),
-    floating: Boolean(options.floating), z: 0, dockSlot: false, span: options.span ?? registry[type].span,
+    floating: Boolean(options.floating), z: 0, dock: null, narrowDock: null, span: options.span ?? registry[type].span,
     rows: options.rows ?? registry[type].rows,
     rect: { ...rectDefaults, ...(type === 'meter' ? {} : { width: 465, height: 290 }),
       x: options.anchor ?? rectDefaults.x },
@@ -55,19 +59,39 @@ export const fresh = () => ({
 function safeModules(modules) {
   if (!Array.isArray(modules)) return null;
   const seen = new Set();
-  return modules.filter(module => module && knownType(module.type)).slice(0, 64).map((module, index) => {
+  const legacy = new Set();
+  const restored = modules.filter(module => module && knownType(module.type)).slice(0, 64).map((module, index) => {
     const { type } = module;
     const stableId = typeof module.id === 'string' && /^[\w-]{1,80}$/.test(module.id) && !seen.has(module.id)
       ? module.id : id();
     seen.add(stableId);
+    if (!Object.hasOwn(module, 'dock') && module.floating && module.dockSlot) legacy.add(stableId);
     return {
       id: stableId, type, name: cleanName(module.name, registry[type].title), floating: module.floating === true,
-      z: Math.round(number(module.z, index, 0, 64)), dockSlot: module.dockSlot === true,
+      z: Math.round(number(module.z, index, 0, 64)), dock: normalizeDock(module.dock), narrowDock: normalizeDock(module.narrowDock),
       span: Math.round(number(module.span, registry[type].span, 1, 12)),
       rows: Math.round(number(module.rows, registry[type].rows, 2, 12)),
       rect: normalizeRect(module.rect), config: normalizeConfig(type, module.config, module.floating === true),
     };
   });
+  if (restored.every(module => !module.dock && !module.narrowDock)) {
+    for (const columns of [dockColumns, 1]) {
+      const historical = new Map();
+      let column = 0, row = 0;
+      // Decode the previous sparse CSS Grid once. Historical placeholders are
+      // discarded after recording positions, so their cells are available immediately.
+      for (const module of restored) {
+        if (module.floating && !legacy.has(module.id)) continue;
+        const size = dockSize(module, columns);
+        while (!fitsDock({ column, row, ...size }, historical, columns)) {
+          if (++column >= columns) { column = 0; row++; }
+        }
+        historical.set(module.id, { column, row, ...size });
+        if (!module.floating) module[dockKey(columns)] = { column, row };
+      }
+    }
+  }
+  return restored;
 }
 
 export function recover(candidate) {
@@ -112,7 +136,7 @@ export function positionFromPixels(box, area) {
 export class Workspace {
   maximized = null;
 
-  constructor(data = fresh()) { this.data = data; }
+  constructor(data = fresh()) { this.data = data; this.placeDocked(); }
   get current() { return this.data.layouts[this.data.active]; }
   get editing() { return this.data.mode === 'edit'; }
   find(id) { return this.current.modules.find(module => module.id === id); }
@@ -123,6 +147,7 @@ export class Workspace {
       this.data.layouts[key] = initial(key);
     }
     this.data.active = key;
+    this.placeDocked();
     this.maximized = null;
     return true;
   }
@@ -134,6 +159,7 @@ export class Workspace {
     const module = createInstance(type, options);
     this.current.modules.push(module);
     if (module.floating) this.stack(module.id);
+    else this.placeDocked();
     return module;
   }
 
@@ -142,12 +168,13 @@ export class Workspace {
     if (!source) return null;
     const copy = this.add(source.type);
     if (!copy) return null;
-    Object.assign(copy, { ...structuredClone(source), id: copy.id, name: cleanName(source.name + ' · copia', source.name) });
+    const { dock, narrowDock } = copy;
+    Object.assign(copy, { ...structuredClone(source), dock, narrowDock, id: copy.id,
+      name: cleanName(source.name + ' · copia', source.name) });
     if (copy.floating) {
-      copy.dockSlot = false;
       copy.rect.x = copy.rect.x > .85 ? copy.rect.x - .08 : copy.rect.x + .08;
       this.stack(copy.id);
-    }
+    } else this.placeDocked();
     return copy;
   }
 
@@ -174,12 +201,18 @@ export class Workspace {
     const defaultOpacity = module.floating ? .82 : .65;
     module.floating = !module.floating;
     if (appearance.background === defaultOpacity) appearance.background = module.floating ? .82 : .65;
-    if (module.floating) {
-      module.dockSlot = true;
-      this.stack(id);
-    } else if (!module.dockSlot) {
-      // A window created as floating gains a dock slot after the existing grid.
-      this.reorder(id);
+    if (module.floating) this.stack(id);
+    else {
+      // Reinsert the returning card after reserving the positions of the active grid.
+      const preferred = { dock: module.dock, narrowDock: module.narrowDock };
+      module.dock = module.narrowDock = null;
+      for (const columns of [dockColumns, 1]) {
+        const key = dockKey(columns);
+        const layout = this.layout(columns);
+        const size = layout.get(id);
+        const position = preferred[key] && { ...size, ...preferred[key] };
+        this.writeDock(module, position && fitsDock(position, layout, columns, [id]) ? position : size, columns);
+      }
     }
   }
 
@@ -195,21 +228,65 @@ export class Workspace {
     return true;
   }
 
-  reorder(id, before = null) {
-    const module = this.find(id);
-    if (!this.editing || !module || before === id) return;
-    const modules = this.current.modules;
-    modules.splice(modules.indexOf(module), 1);
-    const index = modules.findIndex(item => item.id === before);
-    modules.splice(index < 0 ? modules.length : index, 0, module);
+  layout(columns = dockColumns) {
+    return dockLayout(this.current.modules, columns);
   }
 
-  resizeDock(id, span, rows) {
-    const module = this.find(id);
-    if (this.editing && module && !module.floating) {
-      module.span = Math.round(number(span, module.span, 1, 12));
-      module.rows = Math.round(number(rows, module.rows, 2, 12));
+  writeDock(module, box, columns) {
+    module[dockKey(columns)] = { column: box.column, row: box.row };
+  }
+
+  placeDocked() {
+    for (const columns of [dockColumns, 1]) {
+      for (const [id, box] of this.layout(columns)) this.writeDock(this.find(id), box, columns);
     }
+  }
+
+  moveDock(id, column, row, columns = dockColumns, swap = null) {
+    const layout = this.layout(columns);
+    const current = layout.get(id);
+    if (!this.editing || !current) return false;
+    const destination = { ...current, column, row };
+    if (fitsDock(destination, layout, columns, [id])) {
+      this.writeDock(this.find(id), destination, columns);
+      return true;
+    }
+    const other = layout.get(swap);
+    if (!other || other.span !== current.span || other.rows !== current.rows) return false;
+    this.writeDock(this.find(swap), current, columns);
+    this.writeDock(this.find(id), other, columns);
+    return true;
+  }
+
+  reorder(id, before = null, columns = dockColumns) {
+    const layout = this.layout(columns);
+    const current = layout.get(id);
+    const target = layout.get(before);
+    if (!this.editing || !current || before === id) return;
+    const ordered = [...layout].filter(([key]) => key !== id).sort((a, b) => inDockOrder(a[1], b[1]));
+    const endpoint = target ?? ordered.at(-1)?.[1];
+    if (endpoint) this.moveDock(id, endpoint.column, endpoint.row, columns, before);
+  }
+
+  compact(columns = dockColumns) {
+    if (!this.editing) return;
+    const layout = this.layout(columns);
+    const ordered = this.current.modules.filter(module => layout.has(module.id))
+      .sort((a, b) => inDockOrder(layout.get(a.id), layout.get(b.id)));
+    for (const [id, box] of dockLayout(ordered, columns, true)) this.writeDock(this.find(id), box, columns);
+  }
+
+  resizeDock(id, span, rows, columns = dockColumns) {
+    const module = this.find(id), layout = this.layout(columns);
+    const current = layout.get(id);
+    if (!this.editing || !current) return false;
+    span = Math.round(number(span, module.span, 1, dockColumns));
+    rows = Math.round(number(rows, module.rows, 2, 12));
+    const next = { ...current, span: Math.min(span, columns), rows };
+    if (!fitsDock(next, layout, columns, [id])) return false;
+    module.span = span;
+    module.rows = rows;
+    return true;
   }
 
   setBox(id, box, area) {
@@ -234,6 +311,7 @@ export class Workspace {
     if (!this.editing) return;
     if (Object.hasOwn(presets, this.data.active)) this.data.layouts[this.data.active] = initial(this.data.active);
     else this.current.modules = structuredClone(this.current.baseline);
+    this.placeDocked();
     this.maximized = null;
   }
 }
