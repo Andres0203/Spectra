@@ -44,18 +44,26 @@ export function startSplash(splash) {
     return { path, left, right, contours, letters };
   });
   let frame;
+  let lastPaint = start;
   const finish = () => {
     cancelAnimationFrame(frame);
     clearTimeout(deadline);
+    clearInterval(fallback);
     reduced.removeEventListener('change', finish);
     splash.remove();
   };
   const deadline = setTimeout(finish, Math.max(0, splashDuration - (performance.now() - start)));
+  // WebKit can throttle animation frames during startup even in a visible tab.
+  const fallback = setInterval(() => {
+    const now = performance.now();
+    if (now - lastPaint >= 48) paint(now);
+  }, 50);
   reduced.addEventListener('change', finish, { once: true });
 
-  function draw(now) {
+  function paint(now) {
     const elapsed = now - start;
-    if (elapsed >= splashDuration) return finish();
+    if (elapsed >= splashDuration) { finish(); return; }
+    lastPaint = now;
     const morph = ease((elapsed - 800) / 700);
     const settle = ease((elapsed - 1320) / 380);
     artwork.style.opacity = String(ease(elapsed / 300));
@@ -67,8 +75,13 @@ export function startSplash(splash) {
       glyph.path.setAttribute('d', morph === 1 ? glyph.letters : transform(glyph, elapsed / 1000, morph));
     }
     dot.setAttribute('r', precision(7.8 * ease((elapsed - 1460) / 260)));
-    frame = requestAnimationFrame(draw);
   }
 
-  draw(performance.now());
+  function draw(now) {
+    frame = requestAnimationFrame(draw);
+    if (now - lastPaint >= 8) paint(now);
+  }
+
+  frame = requestAnimationFrame(draw);
+  paint(performance.now());
 }
