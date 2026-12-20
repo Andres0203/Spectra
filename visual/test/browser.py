@@ -1,10 +1,22 @@
 import os
 import sys
+import traceback
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from playwright.sync_api import sync_playwright, expect
+
+def report_exception(kind, value, trace):
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        message = ''.join(traceback.format_exception(kind, value, trace))
+        message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print('::error title=Spectra browser verification::' + message, flush=True)
+    sys.__excepthook__(kind, value, trace)
+
+
+sys.excepthook = report_exception
+
 
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_args):
@@ -37,7 +49,7 @@ with sync_playwright() as p:
           const responses = await Promise.all(endpoints.map(endpoint => fetch(endpoint)));
           await caches.open('spectra-lab-isolation-test');
           return manifest.display === 'standalone' && responses.every(response => response.ok);
-        }""")
+        }"""), 'LAB-A manifest or resources failed to load'
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -166,10 +178,10 @@ with sync_playwright() as p:
           const labRevision = await (await fetch('../revision.json')).json();
           return entries.length > 0 && entries.every(entry => entry.url.startsWith(registration.scope)) &&
             /^[0-9a-f]{40}$/.test(revision.commit) && revision.labCommit === labRevision.commit;
-        }""")
+        }"""), 'Visual service-worker scope, cache contents or source revisions do not match'
         lab_page.reload()
         assert lab_page.evaluate('navigator.serviceWorker.controller === null')
-        assert lab_page.evaluate('async () => (await navigator.serviceWorker.getRegistration()) === undefined')
+        assert lab_page.evaluate('async () => !(await navigator.serviceWorker.getRegistration())'), 'LAB-A has an overlapping service-worker registration'
         lab_page.close()
     # Make offline verification deterministic in engines that do not emulate offline mode.
     server.shutdown()
