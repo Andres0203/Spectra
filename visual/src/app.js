@@ -1,0 +1,115 @@
+import { Dialogs } from './dialogs.js';
+import { createDemoProvider, frameLabels, noSignal } from './providers.js';
+import { load, save } from './storage.js';
+import { Views } from './views.js';
+import { Workspace } from './workspace.js';
+
+const get = id => document.getElementById(id);
+let storage;
+try { storage = window.localStorage; } catch { storage = null; }
+const workspace = new Workspace(load(storage));
+const toolbar = get('toolbar');
+let demo = false, currentStatus = 'none', hideTimer, noticeTimer, storageWarning = false;
+const notify = message => {
+  const node = get('notice');
+  node.hidden = false;
+  node.textContent = message;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { node.hidden = true; }, 4000);
+};
+
+function reveal() {
+  toolbar.hidden = false;
+  get('reveal').hidden = true;
+  clearTimeout(hideTimer);
+  if (!workspace.editing && workspace.data.autoHide) {
+    hideTimer = setTimeout(() => {
+      if (get('dialog').open || toolbar.querySelector(':focus-visible')) {
+        reveal();
+        return;
+      }
+      toolbar.hidden = true;
+      get('reveal').hidden = false;
+    }, 4500);
+  }
+}
+
+function render() {
+  const { data, editing } = workspace;
+  document.documentElement.dataset.theme = data.theme;
+  document.documentElement.dataset.mode = data.mode;
+  document.querySelector('meta[name=theme-color]').content = data.theme === 'daylight' ? '#eef2f7' : '#080b12';
+  get('workspace-name').textContent = workspace.current.title;
+  get('mode-name').textContent = editing ? 'Edit' : 'Live';
+  get('mode').setAttribute('aria-pressed', String(editing));
+  get('add').disabled = !editing;
+  get('empty').hidden = workspace.current.modules.length > 0;
+  views.reconcile();
+  reveal();
+}
+
+function commit() {
+  if (!save(storage, workspace.data) && !storageWarning) {
+    storageWarning = true;
+    notify('El almacenamiento local no está disponible.');
+  }
+  render();
+}
+
+const views = new Views({
+  workspace, root: get('workspace'), dock: get('dock'), floats: get('floats'), full: get('maximized'),
+  onMenu: id => dialogs.module(id), commit,
+  onFrame: frame => {
+    if (currentStatus === frame.status) return;
+    currentStatus = frame.status;
+    document.documentElement.dataset.source = frame.status;
+    get('signal').textContent = frameLabels[frame.status];
+    get('mini-signal').textContent = frame.status === 'demo' ? 'Demo' : frameLabels[frame.status];
+  },
+});
+const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, notify });
+
+get('workspace-picker').onclick = () => dialogs.workspaces();
+get('settings').onclick = () => dialogs.settings();
+get('add').onclick = () => dialogs.add();
+get('empty-add').onclick = () => { workspace.setMode('edit'); commit(); dialogs.add(); };
+get('mode').onclick = () => { workspace.setMode(workspace.editing ? 'live' : 'edit'); commit(); };
+get('reveal').onclick = () => { reveal(); get('workspace-picker').focus(); };
+get('mini-signal').textContent = frameLabels.none;
+get('demo').onclick = () => {
+  demo = !demo;
+  get('demo').setAttribute('aria-pressed', String(demo));
+  views.use(demo ? createDemoProvider() : noSignal);
+};
+toolbar.addEventListener('pointerdown', reveal);
+toolbar.addEventListener('focusout', () => queueMicrotask(reveal));
+get('dialog').addEventListener('close', reveal);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !get('dialog').open && workspace.maximized) {
+    workspace.maximized = null;
+    render();
+  }
+});
+render();
+
+if ('serviceWorker' in navigator && isSecureContext) {
+  navigator.serviceWorker.register('./sw.js').then(registration => {
+    const offer = () => {
+      if (!registration.waiting || !navigator.serviceWorker.controller) return;
+      const node = get('notice');
+      clearTimeout(noticeTimer);
+      node.hidden = false;
+      const apply = document.createElement('button');
+      apply.textContent = 'Actualizar';
+      apply.onclick = () => {
+        navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+        registration.waiting?.postMessage('activate');
+      };
+      node.replaceChildren('Actualización disponible ', apply);
+    };
+    registration.addEventListener('updatefound', () => {
+      registration.installing?.addEventListener('statechange', offer);
+    });
+    offer();
+  }).catch(() => notify('La interfaz sin conexión no se pudo preparar.'));
+}

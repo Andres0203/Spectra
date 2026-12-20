@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080B12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Spectra · Visual Workspace</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header id="toolbar" class="toolbar">
+    <div class="wordmark" aria-label="Spectra"><span class="logo"></span>SPECTRA</div>
+    <button id="workspace-picker" class="workspace-picker" aria-haspopup="dialog"><span id="workspace-name"></span> <span aria-hidden="true">⌄</span></button>
+    <div class="toolbar-spacer"></div>
+    <span id="signal" class="signal" role="status">Sin señal</span>
+    <button id="demo" aria-pressed="false">Demo</button>
+    <button id="add" aria-haspopup="dialog" title="Agregar módulo">＋ <span>Agregar módulo</span></button>
+    <button id="mode" aria-pressed="false"><span class="mode-dot"></span> <span id="mode-name">Live</span></button>
+    <button id="settings" class="icon-button" aria-label="Ajustes" title="Ajustes">⚙</button>
+  </header>
+  <button id="reveal" hidden aria-label="Mostrar cabecera">⌄ <span id="mini-signal"></span></button>
+  <div id="notice" role="status" hidden></div>
+  <main id="workspace" aria-label="Workspace" tabindex="-1">
+    <div id="dock" class="dock"></div>
+    <div id="floats" class="floats"></div>
+    <div id="maximized" class="maximized" hidden></div>
+    <div id="empty" class="empty" hidden>
+      <span class="logo"></span><p>Workspace vacío</p><button id="empty-add">Agregar módulo</button>
+    </div>
+  </main>
+  <dialog id="dialog"></dialog>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

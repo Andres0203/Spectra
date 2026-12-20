@@ -18,10 +18,10 @@ Herramienta personal de análisis electroacústico para FOH, optimizada para iPa
 ## Propuestas pendientes
 DSP y ML local, funcionamiento offline, workspaces, historial y perfiles de calibración. No aplicar EQ automáticamente ni atribuir feedback a canales sin evidencia. No presentar dBFS como SPL ni afirmar conformidad IEC 61672.
 
-Arquitectura e identidad visual pendientes de Spectra Lab. Consultar ROADMAP.md, AGENTS.md y VALIDATION.md.
+La arquitectura de captura sigue en evaluación. El bloque visual 01.1 usa la referencia Precision Glass de Stitch. Consultar ROADMAP.md, AGENTS.md y VALIDATION.md.
 
 ## Estado aprobado — 2026-12-18
-Dirección y definición experimental (D01–D153) completadas; viabilidad aún no determinada. Spectra Lab mínimo en cinco entregas LAB-A–LAB-E, empezando exclusivamente por captura. Cuatro horas continuas en primer plano, offline tras instalación, sin exigir autonomía exclusiva de batería ni captura en segundo plano. SPL absoluto bloqueado hasta referencia calibrada; no bloquea análisis espectral. Arquitectura definitiva y Stitch bloqueados hasta evidencia y aprobación del usuario. Consultar VALIDATION.md y BACKLOG.md. Las propuestas de producto anteriores no son requisitos del laboratorio.
+Dirección y definición experimental (D01–D153) completadas; viabilidad aún no determinada. Spectra Lab mínimo en cinco entregas LAB-A–LAB-E, empezando exclusivamente por captura. Cuatro horas continuas en primer plano, offline tras instalación, sin exigir autonomía exclusiva de batería ni captura en segundo plano. SPL absoluto bloqueado hasta referencia calibrada; no bloquea análisis espectral. La decisión definitiva sobre captura y DSP depende de la evidencia del laboratorio. Consultar VALIDATION.md y BACKLOG.md. Las propuestas de producto anteriores no son requisitos del laboratorio.
 
 ## Enmienda aprobada — revisión cruzada de arquitectura (2026-12-18)
 
@@ -39,3 +39,17 @@ La aprobación de las propuestas D07–D16 de la revisión de Claude se registra
 - D163: comparar tres prototipos mínimos: ARCH-WEB, ARCH-NATIVE y ARCH-HYBRID.
 
 La PWA ya no tiene preferencia automática: la elección depende de evidencia, coste e instalación. Se conserva el alcance FOH personal, sin doble canal, sin GitFlow completo ni compromiso de App Store. Se mantiene LAB-A como primera entrega autorizada; los comparadores nativos son experimentos separados, no sustituyen las cinco entregas aprobadas. Cuatro horas en primer plano siguen siendo el requisito. SPL absoluto continúa bloqueado hasta referencia calibrada. Fuentes externas del informe de Claude no verificadas independientemente; no se consideran resultados experimentales.
+
+## 01.1 · Workspace visual
+
+El desarrollo visual está autorizado en paralelo a LAB-A. La app arranca sin señal y Demo activa gráficos sintéticos. El SPL absoluto queda pendiente de una cadena calibrada y validada.
+
+```sh
+npm --prefix visual test
+npm --prefix visual run build
+python3 -m http.server 3041 --directory dist
+```
+
+Abre `/Spectra/visual/` en el servidor local. El build es estático y el CI lo adjunta como artefacto independiente. Para probar en iPad, sirve ese artefacto en un origen HTTPS de confianza, con barra final y alcance propio `/Spectra/visual/`. El despliegue experimental actual de LAB-A tiene su propia publicación.
+
+En Safari, añade la app a inicio y ábrela una vez con conexión. Prueba Demo, Live/Edit, ventanas flotantes al girar el iPad, dos ajustes de sonómetro distintos y un preset guardado. Cierra y abre sin conexión para comprobar el shell y los ajustes. Comprueba que el arranque muestra «Sin señal» y los sonómetros quedan vacíos hasta disponer de una calibración válida.

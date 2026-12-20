@@ -1,0 +1,314 @@
+import { cssGradient, paletteStops } from './gradient.js';
+import { defaultAppearance, metrics, registry } from './registry.js';
+import { presets } from './workspace.js';
+import { button, checkbox, element, field, icon, numeric, select } from './ui.js';
+
+export class Dialogs {
+  constructor({ dialog, workspace, views, commit, render, notify }) {
+    Object.assign(this, { dialog, workspace, views, commit, render, notify });
+    dialog.setAttribute('aria-labelledby', 'dialog-title');
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  }
+
+  show(title, render) {
+    const header = element('header', 'dialog-header');
+    const heading = element('h2', '', title);
+    heading.id = 'dialog-title';
+    const close = button('×', () => this.dialog.close(), 'icon-button');
+    close.setAttribute('aria-label', 'Cerrar');
+    header.append(heading, close);
+    const body = element('div', 'dialog-body');
+    this.dialog.replaceChildren(header, body);
+    render(body);
+    if (!this.dialog.open) this.dialog.showModal();
+  }
+
+  actions(body, entries) {
+    const row = element('div', 'actions');
+    for (const [label, callback, disabled, style] of entries) {
+      const control = button(label, callback, style);
+      control.disabled = Boolean(disabled);
+      row.append(control);
+    }
+    body.append(row);
+  }
+
+  name(title, initial, action, cancel) {
+    this.show(title, body => {
+      const form = element('form');
+      const input = element('input');
+      Object.assign(input, { value: initial, required: true, maxLength: 60, type: 'text' });
+      form.append(field('Nombre', input));
+      const controls = element('div', 'actions');
+      const submit = element('button', 'primary', 'Guardar');
+      submit.type = 'submit';
+      controls.append(button('Cancelar', cancel), submit);
+      form.append(controls);
+      form.onsubmit = event => { event.preventDefault(); if (input.value.trim()) action(input.value); };
+      body.append(form);
+      queueMicrotask(() => input.focus());
+    });
+  }
+
+  workspaces() {
+    const { workspace } = this;
+    this.show('Workspaces', body => {
+      const list = element('div', 'list');
+      const custom = Object.entries(workspace.data.layouts).filter(([key]) => !Object.hasOwn(presets, key));
+      for (const [key, { title }] of [...Object.entries(presets), ...custom]) {
+        const item = button(title, () => {
+          workspace.select(key);
+          this.dialog.close();
+          this.commit();
+        });
+        if (workspace.data.active === key) item.setAttribute('aria-current', 'true');
+        list.append(item);
+      }
+      body.append(list);
+      this.actions(body, [
+        ['Guardar distribución', () => this.name('Guardar workspace', workspace.current.title, name => {
+          if (!workspace.saveLayout(name)) return this.notify('Límite de workspaces alcanzado.');
+          this.commit();
+          this.dialog.close();
+        }, () => this.workspaces())],
+        ['Restablecer layout', () => this.show('Restablecer layout', contents => {
+          contents.append(element('p', 'muted', 'Se recuperará la distribución inicial de este workspace.'));
+          this.actions(contents, [['Cancelar', () => this.workspaces()], ['Restablecer', () => {
+            workspace.reset(); this.commit(); this.dialog.close();
+          }, false, 'danger']]);
+        }), !workspace.editing],
+      ]);
+      if (!workspace.editing) body.append(element('p', 'muted', 'Activa Edit para restablecer la distribución.'));
+    });
+  }
+
+  add() {
+    if (!this.workspace.editing) return;
+    this.show('Agregar módulo', body => {
+      const options = select([['dock', 'Acoplado'], ['float', 'Flotante']], 'dock', () => {});
+      body.append(field('Posición', options));
+      const list = element('div', 'list');
+      for (const [type, definition] of Object.entries(registry)) {
+        const item = button('', () => {
+          const added = this.workspace.add(type, { floating: options.value === 'float' });
+          if (!added) return this.notify('Límite de módulos alcanzado.');
+          this.commit(); this.dialog.close();
+        });
+        const name = element('span');
+        name.append(icon(definition.icon), definition.title);
+        item.append(name, element('span', '', '＋'));
+        list.append(item);
+      }
+      body.append(list);
+    });
+  }
+
+  module(id, tab = 'Appearance') {
+    const module = this.workspace.find(id);
+    if (!module) return;
+    this.show(module.name, body => {
+      const tabs = element('div', 'tabs');
+      for (const key of ['Appearance', 'Analysis', 'Module']) {
+        const item = button(key, () => this.module(id, key));
+        item.setAttribute('aria-pressed', String(tab === key));
+        tabs.append(item);
+      }
+      body.append(tabs);
+      if (tab === 'Appearance') this.appearance(body, module);
+      else if (tab === 'Analysis') this.analysis(body, module);
+      else this.moduleActions(body, module);
+    });
+  }
+
+  update(module, group, diff) {
+    const config = module.config;
+    this.workspace.configure(module.id, { ...config, [group]: { ...config[group], ...diff } });
+    this.commit();
+  }
+
+  appearance(body, module) {
+    const appearance = module.config.appearance;
+    const update = diff => this.update(module, 'appearance', diff);
+    const group = ['Spectral', 'Ice', 'Heat', 'Custom'];
+    body.append(field('Paleta', select(group, appearance.palette, value => {
+      if (value === 'Custom') return this.gradient(module);
+      update({ palette: value, stops: paletteStops(value) });
+    })), field('Dirección', select([
+      ['horizontal', 'Horizontal'], ['vertical', 'Vertical'], ['diagonal', 'Diagonal'], ['solid', 'Sólido'],
+    ], appearance.direction, direction => update({ direction }))));
+    const ranges = [['Opacidad de fondo', 'background', 0, 1, .01], ['Opacidad del relleno', 'fill', 0, 1, .01],
+      ['Grosor de línea', 'line', .5, 5, .1], ['Opacidad de marcadores', 'markers', 0, 1, .01]];
+    for (const [label, key, min, max, step] of ranges) {
+      const slider = numeric('range', appearance[key], value => update({ [key]: value }), { min, max, step });
+      const readout = element('output', '', key === 'line' ? appearance[key] + ' px' : Math.round(appearance[key] * 100) + '%');
+      const control = element('span', 'range-control');
+      slider.setAttribute('aria-label', label);
+      slider.oninput = () => { readout.textContent = key === 'line' ? slider.value + ' px' : Math.round(slider.value * 100) + '%'; };
+      control.append(slider, readout);
+      body.append(field(label, control));
+    }
+    body.append(field('Cuadrícula', checkbox(appearance.grid, grid => update({ grid }))));
+    this.actions(body, [['Editar colores', () => this.gradient(module)],
+      ['Restaurar apariencia', () => {
+        update(defaultAppearance(module.floating)); this.module(module.id);
+      }]]);
+  }
+
+  gradient(module) {
+    let draft = structuredClone(module.config.appearance);
+    const draw = () => this.show('Editor de degradado', body => {
+      const preview = element('div', 'gradient-preview');
+      const refresh = () => {
+        const stops = [...draft.stops].sort((a, b) => a.position - b.position);
+        preview.style.background = cssGradient({ ...draft, stops });
+      };
+      body.append(preview, field('Interpolación', select([['smooth', 'Suave'], ['stepped', 'Escalonada']], draft.interpolation, value => {
+        draft.interpolation = value; refresh();
+      })), field('Dirección', select([['horizontal', 'Horizontal'], ['vertical', 'Vertical'],
+        ['diagonal', 'Diagonal'], ['solid', 'Sólido']], draft.direction, value => {
+        draft.direction = value; refresh();
+      })));
+      const stops = element('div', 'stops');
+      draft.stops.forEach((stop, index) => {
+        const row = element('div', 'stop');
+        const color = element('input');
+        color.type = 'color';
+        color.value = stop.color;
+        color.setAttribute('aria-label', 'Color ' + (index + 1));
+        color.oninput = () => { stop.color = color.value; refresh(); };
+        const slider = numeric('range', Math.round(stop.position * 100), () => {}, { min: 0, max: 100, step: 1 });
+        slider.setAttribute('aria-label', 'Posición del punto ' + (index + 1));
+        const percent = element('span', 'muted', slider.value + '%');
+        slider.oninput = () => { stop.position = Number(slider.value) / 100; percent.textContent = slider.value + '%'; refresh(); };
+        const remove = button('×', () => { draft.stops.splice(index, 1); draw(); }, 'icon-button');
+        remove.disabled = draft.stops.length <= 2;
+        remove.setAttribute('aria-label', 'Eliminar punto ' + (index + 1));
+        row.append(color, slider, percent, remove);
+        stops.append(row);
+      });
+      body.append(stops);
+      refresh();
+      this.actions(body, [
+        ['Agregar punto', () => { draft.stops.push({ color: '#00BFEF', position: .5 }); draw(); }, draft.stops.length >= 16],
+        ['Restaurar', () => { draft = defaultAppearance(module.floating); draw(); }],
+        ['Cancelar', () => this.module(module.id)],
+        ['Aplicar', () => { this.update(module, 'appearance', { ...draft, palette: 'Custom' }); this.module(module.id); }, false, 'primary'],
+      ]);
+    });
+    draw();
+  }
+
+  analysis(body, module) {
+    const { analysis } = module.config;
+    const update = diff => this.update(module, 'analysis', diff);
+    if (module.type === 'rta') {
+      body.append(field('Marcadores de feedback · Demo', checkbox(analysis.feedback, feedback => update({ feedback }))),
+        field('Resolución futura', select(['2048', '4096', '8192', '16384'], analysis.resolution, resolution => update({ resolution }))),
+        field('Bandas futuras', select(['Continuo', '1/3', '1/6', '1/12', '1/24'], analysis.bands, bands => update({ bands }))),
+        field('Promedio futuro (frames)', numeric('number', analysis.averaging, averaging => update({ averaging }), { min: 1, max: 32 })),
+        field('Retención de pico futura', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
+        element('p', 'muted', 'Estos ajustes se guardan para el DSP. Los marcadores visibles son sintéticos.'));
+    }
+    if (module.type === 'target') body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
+      tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })));
+    if ('seconds' in analysis) body.append(field('Historial (s)', select(['6', '12', '30', '60'], analysis.seconds, seconds => update({ seconds }))));
+    if (module.type === 'waterfall') body.append(field('Representación', select(['Malla', 'Capas', 'Superficie'], analysis.style, style => update({ style }))));
+    if ('metric' in analysis) {
+      const metric = metrics[analysis.metric];
+      body.append(field('Métrica', select(Object.keys(metrics), analysis.metric, value => {
+        update({ metric: value }); this.module(module.id, 'Analysis');
+      })), field('Ponderación frecuencial', element('strong', '', metric.weighting)));
+      if (metric.time) body.append(field('Respuesta temporal', element('strong', '', metric.time)));
+      if (metric.integration) body.append(field('Integración', select([
+        ['1', '1 s'], ['10', '10 s'], ['30', '30 s'], ['60', '1 min'], ['300', '5 min'], ['900', '15 min'], ['session', 'Sesión'],
+      ], analysis.integration, integration => update({ integration }))));
+      body.append(field('Límite visual inferior', numeric('number', analysis.lower, lower => update({ lower }), { min: 20, max: 139 })),
+        field('Límite visual superior', numeric('number', analysis.upper, upper => update({ upper }), { min: analysis.lower + 1, max: 140 })),
+        element('p', 'muted', 'El nivel SPL requiere un proveedor real con calibración válida.'));
+    }
+  }
+
+  moduleActions(body, module) {
+    const { workspace, views } = this;
+    const { id } = module;
+    const layout = (action) => () => { action(); this.commit(); this.dialog.close(); };
+    this.actions(body, [
+      [views.frozen.has(id) ? 'Unfreeze' : 'Freeze', () => { views.freeze(id); this.dialog.close(); }],
+      ['Duplicate', layout(() => workspace.duplicate(id)), !workspace.editing],
+      [module.floating ? 'Dock' : 'Float', layout(() => workspace.float(id)), !workspace.editing],
+      [workspace.maximized === id ? 'Restore' : 'Maximize', layout(() => workspace.maximize(id))],
+      ['Rename', () => this.name('Renombrar módulo', module.name, name => {
+        workspace.rename(id, name); this.commit(); this.dialog.close();
+      }, () => this.module(id, 'Module'))],
+      ['Save preset', () => this.name('Guardar preset de módulo', module.name, name => {
+        const list = workspace.data.modulePresets;
+        const index = list.findIndex(item => item.type === module.type && item.name === name.trim());
+        const record = { type: module.type, name: name.trim(), config: structuredClone(module.config) };
+        if (index >= 0) list[index] = record;
+        else if (list.length < 100) list.push(record);
+        else return this.notify('Límite de presets alcanzado.');
+        this.commit(); this.dialog.close();
+      }, () => this.module(id, 'Module'))],
+      ['Load preset', () => this.show('Cargar preset de módulo', panel => {
+        const list = element('div', 'list');
+        for (const preset of workspace.data.modulePresets.filter(item => item.type === module.type)) {
+          list.append(button(preset.name, layout(() => workspace.configure(id, preset.config))));
+        }
+        panel.append(list);
+      }), !workspace.data.modulePresets.some(item => item.type === module.type)],
+      ['Remove', () => this.show('Eliminar módulo', panel => {
+        panel.append(element('p', '', module.name));
+        this.actions(panel, [['Cancelar', () => this.module(id, 'Module')],
+          ['Eliminar', layout(() => workspace.remove(id)), false, 'danger']]);
+      }), !workspace.editing, 'danger'],
+    ]);
+    if (!workspace.editing) body.append(element('p', 'muted', 'Activa Edit para cambiar la distribución.'));
+    if (workspace.editing && module.floating) {
+      this.actions(body, [
+        ['Traer al frente', layout(() => workspace.reorder(id))],
+        ['Enviar al fondo', layout(() => workspace.reorder(id, workspace.current.modules.find(item => item.floating)?.id))],
+      ]);
+    }
+    if (workspace.editing && !module.floating) {
+      const docked = workspace.current.modules.filter(item => !item.floating);
+      const index = docked.indexOf(module);
+      this.actions(body, [
+        ['Mover antes', layout(() => workspace.reorder(id, docked[index - 1]?.id)), index <= 0],
+        ['Mover después', layout(() => workspace.reorder(id, docked[index + 2]?.id)), index === docked.length - 1],
+      ]);
+      body.append(field('Ancho en columnas', numeric('number', module.span, span => {
+        workspace.resizeDock(id, span, module.rows); this.commit();
+      }, { min: 1, max: 12 })), field('Alto en filas', numeric('number', module.rows, rows => {
+        workspace.resizeDock(id, module.span, rows); this.commit();
+      }, { min: 2, max: 12 })));
+    }
+  }
+
+  settings() {
+    const data = this.workspace.data;
+    this.show('Ajustes', body => {
+      body.append(field('Tema', select([['dark', 'Precision Glass'], ['daylight', 'Outdoor Daylight']], data.theme, theme => {
+        data.theme = theme; this.commit();
+      })), field('Ocultar cabecera en Live', checkbox(data.autoHide, enabled => {
+        data.autoHide = enabled; this.commit();
+      })));
+      this.actions(body, [['Calibración SPL', () => this.calibration()]]);
+    });
+  }
+
+  calibration(edit = false) {
+    const stored = this.workspace.data.calibrationDraft;
+    this.show('Calibración SPL', body => {
+      body.append(element('p', '', 'Sin calibración SPL'),
+        element('p', 'muted', 'Se requiere una cadena de captura conectada y una referencia acústica válida. La referencia preparada se guarda como borrador.'));
+      let reference = stored.reference;
+      if (edit) body.append(field('Referencia del borrador (dB SPL)', numeric('number', reference, value => {
+        reference = value;
+      }, { min: 50, max: 140, step: .1 })));
+      this.actions(body, edit ? [
+        ['Cancel', () => this.calibration()],
+        ['Apply · guardar borrador', () => { stored.reference = reference; this.commit(); this.calibration(); }, false, 'primary'],
+      ] : [['Volver', () => this.settings()], ['Edit', () => this.calibration(true)]]);
+    });
+  }
+}

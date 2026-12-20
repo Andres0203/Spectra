@@ -1,0 +1,284 @@
+import { drawChart, frequencyLabel } from './charts.js';
+import { clamp, cssGradient } from './gradient.js';
+import { absoluteLevel, frameLabels, noSignal, sourceFrame } from './providers.js';
+import { metrics, registry } from './registry.js';
+import { button, element, icon } from './ui.js';
+import { floatingBox } from './workspace.js';
+
+export class Views {
+  provider = noSignal;
+  frame = noSignal.sample();
+  views = new Map();
+  frozen = new Map();
+  timer = null;
+
+  constructor({ workspace, root, dock, floats, full, onMenu, onFrame, commit, notice }) {
+    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFrame, commit, notice });
+    this.resize = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === root)) this.position();
+      for (const entry of entries) {
+        const view = this.views.get(entry.target.dataset.module);
+        if (view) view.dirty = true;
+      }
+      this.schedule();
+    });
+    this.resize.observe(root);
+    this.visibility = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const view = this.views.get(entry.target.dataset.module);
+        if (view) { view.visible = entry.isIntersecting; view.dirty = true; }
+      }
+      this.schedule();
+    }, { root });
+    document.addEventListener('visibilitychange', () => this.schedule());
+    document.fonts?.ready.then(() => this.invalidate());
+  }
+
+  use(provider) {
+    this.provider = provider;
+    this.frozen.clear();
+    this.reconcile();
+  }
+
+  freeze(id) {
+    if (this.frozen.has(id)) this.frozen.delete(id);
+    else this.frozen.set(id, this.frame);
+    this.reconcile();
+  }
+
+  schedule() {
+    if (this.timer !== null || document.hidden) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.paint();
+    }, 83);
+  }
+
+  invalidate() {
+    for (const view of this.views.values()) view.dirty = true;
+    this.schedule();
+  }
+
+  create(module) {
+    const card = element('section', 'module');
+    card.dataset.module = module.id;
+    card.dataset.type = module.type;
+    const title = element('h2', 'module-title');
+    title.id = 'module-' + module.id;
+    card.setAttribute('aria-labelledby', title.id);
+    const sub = element('span', 'module-detail');
+    const menu = button('⋮', () => this.onMenu(module.id), 'module-menu icon-button');
+    const head = element('header', 'module-head');
+    head.append(icon(registry[module.type].icon), title, sub, menu);
+    card.append(head);
+    const view = { card, title, sub, menu, dirty: true, visible: true, cache: {} };
+    if (module.type === 'meter') {
+      const meter = element('div', 'meter');
+      const track = element('div', 'meter-track');
+      view.meter = { value: element('output', 'meter-value'), meta: element('span', 'meter-meta'),
+        track, bar: element('span'), limits: element('div', 'meter-limits') };
+      track.append(view.meter.bar);
+      meter.append(view.meter.value, view.meter.meta, track, view.meter.limits);
+      card.append(meter);
+    } else {
+      const graph = element('div', 'graph');
+      view.canvas = element('canvas');
+      view.note = element('span', 'graph-note');
+      view.canvas.setAttribute('role', 'img');
+      view.canvas.setAttribute('aria-label', registry[module.type].title);
+      graph.append(view.canvas, view.note);
+      const foot = element('div', 'graph-foot');
+      view.cursor = element('span');
+      foot.append(element('span', '', ({ rta: 'Hz · dBFS', target: 'Hz · dB relativos', spectrogram: 'Hz · Tiempo',
+        persistence: 'Hz · dBFS', waterfall: 'Hz · dBFS', history: 'Tiempo · SPL' })[module.type]), view.cursor);
+      view.canvas.addEventListener('pointermove', event => {
+        if (module.type === 'history') return;
+        const rect = view.canvas.getBoundingClientRect();
+        const position = clamp((event.clientX - rect.left - 42) / Math.max(1, rect.width - 61), 0, 1);
+        view.cursor.textContent = this.frame.status === 'none' ? '' : frequencyLabel(20 * 1000 ** position) + ' Hz';
+      });
+      view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
+      card.append(graph, foot);
+    }
+    const resize = button('', null, 'resize');
+    resize.setAttribute('aria-label', 'Redimensionar ' + module.name);
+    card.append(resize);
+    head.addEventListener('pointerdown', event => {
+      if (!event.target.closest('button')) this.startDrag(event, module.id, 'move');
+    });
+    resize.addEventListener('pointerdown', event => this.startDrag(event, module.id, 'size'));
+    this.resize.observe(card);
+    this.visibility.observe(card);
+    return view;
+  }
+
+  reconcile() {
+    const modules = this.workspace.current.modules;
+    const live = new Set(modules.map(module => module.id));
+    for (const [id, view] of this.views) {
+      if (live.has(id)) continue;
+      this.resize.unobserve(view.card);
+      this.visibility.unobserve(view.card);
+      view.card.remove();
+      this.views.delete(id);
+      this.frozen.delete(id);
+    }
+    const max = this.workspace.maximized;
+    this.full.hidden = !max;
+    this.dock.inert = this.floats.inert = Boolean(max);
+    this.root.classList.toggle('editing', this.workspace.editing);
+    const indices = new Map();
+    for (const module of modules) {
+      const view = this.views.get(module.id) ?? this.create(module);
+      this.views.set(module.id, view);
+      const destination = module.id === max ? this.full : module.floating ? this.floats : this.dock;
+      const index = indices.get(destination) ?? 0;
+      const current = destination.children[index];
+      if (current !== view.card) destination.insertBefore(view.card, current ?? null);
+      indices.set(destination, index + 1);
+      view.card.classList.toggle('is-max', module.id === max);
+      view.card.classList.toggle('frozen', this.frozen.has(module.id));
+      view.card.style.setProperty('--span', module.span);
+      view.card.style.setProperty('--rows', module.rows);
+      view.card.style.setProperty('--opacity', module.config.appearance.background);
+      view.title.textContent = module.name;
+      view.menu.setAttribute('aria-label', 'Menú de ' + module.name);
+      view.menu.setAttribute('aria-haspopup', 'dialog');
+      view.sub.textContent = this.frozen.has(module.id) ? 'Freeze' : module.type === 'meter' ? module.config.analysis.metric :
+        module.type === 'rta' && module.config.analysis.feedback ? 'Feedback · solo Demo' : '';
+      view.dirty = true;
+    }
+    this.position();
+    const style = getComputedStyle(document.documentElement);
+    this.theme = Object.fromEntries(['grid', 'plot', 'muted'].map(key => [key, style.getPropertyValue('--' + key).trim()]));
+    this.schedule();
+  }
+
+  position() {
+    const area = this.area();
+    for (const module of this.workspace.current.modules) {
+      const card = this.views.get(module.id)?.card;
+      if (!card) continue;
+      if (module.floating && this.workspace.maximized !== module.id) this.applyBox(card, floatingBox(module.rect, area));
+      else this.applyBox(card, { top: null, left: null, width: null, height: null });
+    }
+  }
+
+  area() { return { width: this.root.clientWidth, height: this.root.clientHeight }; }
+  applyBox(card, box) {
+    for (const key of ['left', 'top', 'width', 'height']) card.style[key] = box[key] === null ? '' : box[key] + 'px';
+  }
+
+  paint() {
+    if (document.hidden) return;
+    const frame = sourceFrame(this.provider.sample(performance.now()));
+    if (frame.status !== this.frame.status) {
+      this.frozen.clear();
+      for (const view of this.views.values()) {
+        view.card.classList.remove('frozen');
+        view.dirty = true;
+      }
+    }
+    this.frame = frame;
+    this.onFrame(frame);
+    const max = this.workspace.maximized;
+    for (const module of this.workspace.current.modules) {
+      const view = this.views.get(module.id);
+      if (!view?.visible || (max && module.id !== max)) continue;
+      const displayed = this.frozen.get(module.id) ?? frame;
+      if (!view.dirty && (displayed === view.frame ||
+        (module.type === 'spectrogram' && displayed.status === 'demo' && displayed.history === view.frame?.history))) continue;
+      view.frame = displayed;
+      view.dirty = false;
+      if (view.meter) this.paintMeter(view.meter, module, displayed);
+      else {
+        drawChart(view.canvas, module, displayed, this.theme, view.cache);
+        view.note.textContent = displayed.status === 'demo' ? 'Demo' : '';
+      }
+    }
+    if (this.provider !== noSignal) this.schedule();
+  }
+
+  paintMeter(visual, module, frame) {
+    const { metric, lower, upper, integration } = module.config.analysis;
+    const { appearance } = module.config;
+    const level = absoluteLevel(frame, metric, integration);
+    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, level]);
+    if (key === visual.key) return;
+    visual.key = key;
+    visual.value.textContent = level === null ? '—' : level.toFixed(1) + ' dB SPL';
+    visual.meta.textContent = level === null
+      ? (frame.status === 'invalid' ? frameLabels.invalid :
+        frame.calibration?.status === 'valid' ? 'Sin datos SPL' : 'Sin calibración SPL')
+      : [metric, metrics[metric].integration ? integration + ' s' : metrics[metric].time].filter(Boolean).join(' · ');
+    visual.bar.style.width = level === null ? '0%' : clamp((level - lower) / (upper - lower), 0, 1) * 100 + '%';
+    visual.track.style.height = Math.ceil(appearance.line * 1.8) + 'px';
+    visual.bar.style.background = cssGradient(appearance);
+    visual.bar.style.opacity = String(appearance.fill);
+    if (appearance.grid) visual.limits.replaceChildren(element('span', '', String(lower)), element('span', '', String(upper)));
+    else visual.limits.textContent = '';
+  }
+
+  startDrag(event, id, kind) {
+    const module = this.workspace.find(id);
+    if (!this.workspace.editing || !module || this.workspace.maximized || event.button !== 0) return;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const card = this.views.get(id).card;
+    const origin = { x: event.clientX, y: event.clientY };
+    const area = this.area();
+    const box = floatingBox(module.rect, area);
+    const width = card.offsetWidth, height = card.offsetHeight;
+    const initialSpan = module.span, initialRows = module.rows;
+    const rowUnit = parseFloat(getComputedStyle(this.dock).gridAutoRows) + 8 || 70;
+    const changes = { box, span: initialSpan, rows: initialRows, target: null, moved: false };
+    card.classList.add('dragging');
+    const move = e => {
+      if (e.pointerId !== event.pointerId) return;
+      const dx = e.clientX - origin.x, dy = e.clientY - origin.y;
+      if (!changes.moved && Math.hypot(dx, dy) < 4) return;
+      changes.moved = true;
+      if (module.floating) {
+        changes.box = kind === 'move' ? { ...box, left: clamp(box.left + dx, 0, area.width - box.width),
+          top: clamp(box.top + dy, 0, area.height - box.height) } :
+          { ...box, width: clamp(box.width + dx, Math.min(140, box.width), area.width - box.left),
+            height: clamp(box.height + dy, Math.min(92, box.height), area.height - box.top) };
+        this.applyBox(card, changes.box);
+      } else if (kind === 'size') {
+        const column = (this.dock.clientWidth + 8) / 12;
+        changes.span = clamp(initialSpan + Math.round(dx / column), 1, 12);
+        changes.rows = clamp(initialRows + Math.round(dy / rowUnit), 2, 12);
+        card.style.setProperty('--span', changes.span);
+        card.style.setProperty('--rows', changes.rows);
+      } else {
+        changes.target?.classList.remove('drop-target');
+        const hover = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dock .module');
+        changes.target = hover && hover !== card ? hover : null;
+        changes.target?.classList.add('drop-target');
+        card.style.transform = 'translate(' + clamp(dx, -width / 4, width / 4) + 'px,' + clamp(dy, -height / 4, height / 4) + 'px)';
+        card.style.pointerEvents = 'none';
+      }
+    };
+    const finish = e => {
+      if (e.pointerId !== event.pointerId) return;
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('lostpointercapture', finish);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', finish);
+      changes.target?.classList.remove('drop-target');
+      card.classList.remove('dragging');
+      card.style.pointerEvents = '';
+      card.style.transform = '';
+      if (e.type === 'pointerup' && this.workspace.editing && (changes.moved || module.floating)) {
+        if (module.floating) { this.workspace.setBox(id, changes.box, area); this.workspace.reorder(id); }
+        else if (kind === 'size') this.workspace.resizeDock(id, changes.span, changes.rows);
+        else if (changes.target) this.workspace.reorder(id, changes.target.dataset.module);
+      }
+      this.commit();
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', finish);
+    target.addEventListener('lostpointercapture', finish);
+  }
+}
