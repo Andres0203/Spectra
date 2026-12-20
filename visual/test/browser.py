@@ -11,7 +11,8 @@ class QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
-dist = Path(__file__).resolve().parents[2] / 'dist'
+pages_root = os.environ.get('SPECTRA_PAGES_ROOT')
+dist = Path(pages_root) if pages_root else Path(__file__).resolve().parents[2] / 'dist'
 server = ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist))
 Thread(target=server.serve_forever, daemon=True).start()
 url = f'http://127.0.0.1:{server.server_port}/Spectra/visual/'
@@ -23,6 +24,20 @@ with sync_playwright() as p:
     else:
         browser = p.chromium.launch(executable_path=os.environ.get('SPECTRA_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
     context = browser.new_context(viewport={'width': 1366, 'height': 1024}, device_scale_factor=2, has_touch=True)
+    lab_url = url.removesuffix('visual/')
+    if pages_root:
+        lab_page = context.new_page()
+        lab_page.goto(lab_url)
+        expect(lab_page.get_by_role('heading', name='Spectra Lab')).to_be_visible()
+        assert lab_page.evaluate("""async () => {
+          const manifestURL = document.querySelector('link[rel=manifest]').href;
+          const manifest = await (await fetch(manifestURL)).json();
+          const endpoints = [...manifest.icons.map(icon => new URL(icon.src, manifestURL)),
+            new URL('./src/processor.js', location.href), new URL('./revision.json', location.href)];
+          const responses = await Promise.all(endpoints.map(endpoint => fetch(endpoint)));
+          await caches.open('spectra-lab-isolation-test');
+          return manifest.display === 'standalone' && responses.every(response => response.ok);
+        }""")
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -138,6 +153,24 @@ with sync_playwright() as p:
     page.locator('#reveal').click()
     expect(page.locator('#toolbar')).to_be_visible()
     page.wait_for_function('navigator.serviceWorker.controller !== null')
+    if pages_root:
+        assert page.evaluate("""async () => {
+          const registration = await navigator.serviceWorker.ready;
+          if (registration.scope !== location.origin + '/Spectra/visual/') return false;
+          const names = await caches.keys();
+          const visual = names.filter(name => name.startsWith('spectra-visual:' + registration.scope + ':'));
+          if (visual.length !== 1 || !names.includes('spectra-lab-isolation-test')) return false;
+          const cache = await caches.open(visual[0]);
+          const entries = await cache.keys();
+          const revision = await (await fetch('./revision.json')).json();
+          const labRevision = await (await fetch('../revision.json')).json();
+          return entries.length > 0 && entries.every(entry => entry.url.startsWith(registration.scope)) &&
+            /^[0-9a-f]{40}$/.test(revision.commit) && revision.labCommit === labRevision.commit;
+        }""")
+        lab_page.reload()
+        assert lab_page.evaluate('navigator.serviceWorker.controller === null')
+        assert lab_page.evaluate('async () => (await navigator.serviceWorker.getRegistration()) === undefined')
+        lab_page.close()
     # Make offline verification deterministic in engines that do not emulate offline mode.
     server.shutdown()
     server.server_close()

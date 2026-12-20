@@ -50,6 +50,6 @@ npm --prefix visual run build
 python3 -m http.server 3041 --directory dist
 ```
 
-Abre `/Spectra/visual/` en el servidor local. El build es estático y el CI lo adjunta como artefacto independiente. Para probar en iPad, sirve ese artefacto en un origen HTTPS de confianza, con barra final y alcance propio `/Spectra/visual/`. El despliegue experimental actual de LAB-A tiene su propia publicación.
+Abre `/Spectra/visual/` en el servidor local. El build es estático y el CI lo adjunta como artefacto independiente. GitHub Pages publica ambos proyectos en un único artefacto y reserva `/Spectra/visual/` para la PWA visual. Consulta [el despliegue](visual/README.md#github-pages).
 
 En Safari, añade la app a inicio y ábrela una vez con conexión. Prueba Demo, Live/Edit, ventanas flotantes al girar el iPad, dos ajustes de sonómetro distintos y un preset guardado. Cierra y abre sin conexión para comprobar el shell y los ajustes. Comprueba que el arranque muestra «Sin señal» y los sonómetros quedan vacíos hasta disponer de una calibración válida.

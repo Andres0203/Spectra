@@ -1,4 +1,4 @@
-name: Deploy Spectra Lab to Pages
+name: Deploy Spectra to Pages
 on:
   workflow_dispatch:
 
@@ -10,28 +10,46 @@ concurrency:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/feature/lab-a-arch-web'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      files: ${{ steps.bundle.outputs.files }}
+      lab: ${{ steps.bundle.outputs.lab }}
+      visual: ${{ steps.bundle.outputs.visual }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: refs/heads/feature/lab-a-arch-web
+          path: lab-source
           persist-credentials: false
-      - name: Prepare static site and record deployed revision
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/heads/feature/01-1-visual-workspace
+          path: visual-source
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Assemble the complete Pages site
+        id: bundle
         env:
-          SITE_ROOT: ${{ runner.temp }}/spectra-pages
+          SITE: ${{ runner.temp }}/spectra-pages/Spectra
         run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/feature/lab-a-arch-web
-          commit="$(git rev-parse HEAD)"
-          test "$commit" = "$GITHUB_SHA"
-          mkdir "$SITE_ROOT"
-          git archive "$commit" lab/ | tar -x --strip-components=1 -C "$SITE_ROOT"
-          printf '{"commit":"%s","revisionState":"clean"}\n' "$commit" > "$SITE_ROOT/revision.json"
+          test "$GITHUB_REF" = refs/heads/main
+          node visual-source/visual/tools/package-pages.mjs lab-source visual-source "$SITE" "$GITHUB_SHA"
+      - name: Verify both apps and offline scope in WebKit
+        env:
+          SPECTRA_PAGES_ROOT: ${{ runner.temp }}/spectra-pages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/spectra-test"
+          "$RUNNER_TEMP/spectra-test/bin/python" -m pip install playwright==1.62.0
+          "$RUNNER_TEMP/spectra-test/bin/python" -m playwright install --with-deps webkit
+          "$RUNNER_TEMP/spectra-test/bin/python" visual-source/visual/test/browser.py webkit
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: ${{ runner.temp }}/spectra-pages
+          path: ${{ runner.temp }}/spectra-pages/Spectra
 
   deploy:
     needs: package
@@ -43,6 +61,47 @@ jobs:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
     steps:
-      - name: Publish to GitHub Pages
+      - name: Publish both apps to GitHub Pages
         id: publish
         uses: actions/deploy-pages@v4
+
+  verify:
+    needs: [package, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check public HTTPS and deployed files
+        env:
+          FILE_HASHES: ${{ needs.package.outputs.files }}
+          LAB_SHA: ${{ needs.package.outputs.lab }}
+          VISUAL_SHA: ${{ needs.package.outputs.visual }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import time
+          from urllib.request import Request, urlopen
+
+          base = "https://andres0203.github.io/Spectra/"
+          files = json.loads(os.environ["FILE_HASHES"])
+          for attempt in range(15):
+              try:
+                  for path, expected in files.items():
+                      with urlopen(Request(base + path, headers={"Cache-Control": "no-cache"}), timeout=10) as response:
+                          if response.geturl() != base + path or response.status != 200:
+                              raise RuntimeError(f"Unexpected response for {path}")
+                          content = response.read()
+                          if hashlib.sha256(content).hexdigest() != expected:
+                              raise RuntimeError(f"Published bytes differ for {path}")
+                          if path in {"revision.json", "visual/revision.json"}:
+                              sha = os.environ["VISUAL_SHA" if path.startswith("visual/") else "LAB_SHA"]
+                              if json.loads(content)["commit"] != sha:
+                                  raise RuntimeError(f"Commit mismatch for {path}")
+                  print(f"Verified {len(files)} files over HTTPS. LAB-A: {os.environ['LAB_SHA']}. Visual: {os.environ['VISUAL_SHA']}.")
+                  break
+              except (OSError, RuntimeError, ValueError) as error:
+                  if attempt == 14:
+                      raise
+                  print(f"Waiting for Pages to serve the new artifact: {error}", flush=True)
+                  time.sleep(8)
+          PY
