@@ -29,7 +29,23 @@ function spectrum(time) {
   });
 }
 
+const demoPeaks = [
+  { hz: 248, level: -19, severity: 'warn' }, { hz: 1960, level: -11, severity: 'critical' },
+  { hz: 6320, level: -25, severity: 'high' },
+];
+
+// This is an illustrative event score, independent of the demo spectrum.
+export function demoFeedbackStrength(hz, seconds) {
+  return demoPeaks.reduce((value, peak, index) => Math.max(value,
+    bell(Math.log2(hz / peak.hz), 0, .006 + index * .002) *
+    (.24 + .76 * Math.max(0, Math.sin(seconds * (.45 + index * .11) + index)) ** 2)), 0);
+}
+
+export const demoMeterLevel = (seconds, metric = '') =>
+  -22 + 3.1 * Math.sin(seconds * 1.2 + metric.length * .22) + 1.3 * Math.sin(seconds * 3.1);
+
 export function createDemoProvider() {
+  const demoBaseline = spectrum(0);
   const period = 1000 / 24, historyStepMs = 1000 / 12;
   let last = -1, history = [], frame;
   return {
@@ -51,8 +67,8 @@ export function createDemoProvider() {
         .7 * Math.sin(index * .07 - tick / 66) + .4 * Math.sin(index * .24));
       frame = { status: 'demo', id: tick, frequencies, spectrum: bins, reference, response,
         history, historyStepMs, historyEndMs: row * historyStepMs, timeMs: tick * period, calibration: { status: 'unavailable' },
-        feedback: [{ hz: 248, level: -19, severity: 'warn' }, { hz: 1960, level: -11, severity: 'critical' },
-          { hz: 6320, level: -25, severity: 'high' }],
+        demoBaseline,
+        feedback: demoPeaks.map(peak => ({ ...peak, level: peak.level + 3 * Math.sin(tick / 100) })),
       };
       return frame;
     },

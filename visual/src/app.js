@@ -48,6 +48,10 @@ function render() {
   get('mode-name').textContent = editing ? 'Edit' : 'Live';
   get('mode').setAttribute('aria-pressed', String(editing));
   get('add').disabled = !editing;
+  get('compact').hidden = !editing;
+  const mark = get('wordmark');
+  const path = './assets/spectra-wordmark' + (data.theme === 'daylight' ? '-day' : '') + '-v4.png';
+  if (mark.getAttribute('src') !== path) mark.src = path;
   get('empty').hidden = workspace.current.modules.length > 0;
   views.reconcile();
   reveal();
@@ -81,6 +85,7 @@ const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, n
 get('workspace-picker').onclick = () => dialogs.workspaces();
 get('settings').onclick = () => dialogs.settings();
 get('add').onclick = () => dialogs.add();
+get('compact').onclick = () => { workspace.compact(views.columns()); commit(); };
 get('empty-add').onclick = () => { workspace.setMode('edit'); commit(); dialogs.add(); };
 get('mode').onclick = () => { workspace.setMode(workspace.editing ? 'live' : 'edit'); commit(); };
 get('reveal').onclick = () => { reveal(); get('workspace-picker').focus(); };

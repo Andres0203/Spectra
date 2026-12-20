@@ -1,3 +1,4 @@
+import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
 import { number, normalizeStops, paletteStops, palettes } from './gradient.js';
 
@@ -15,6 +16,7 @@ export const registry = {
   target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3 } },
   spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -75, ceiling: -15, threshold: -72, interpolation: 'smooth' } },
   persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12' } },
+  diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12' } },
   waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas' } },
   meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110 } },
   history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
@@ -46,6 +48,10 @@ export function normalizeConfig(type, candidate, floating = false) {
   const defaults = registry[type].analysis;
   const input = candidate?.analysis ?? {};
   const analysis = { ...defaults };
+  if (modes[type]) analysis.mode = pick(input.mode, modes[type].map(([key]) => key), modes[type][0][0]);
+  if (type === 'rta' || type === 'spectrogram') {
+    analysis.bandWidth = pick(input.bandWidth, bandWidths.map(([key]) => key), '3');
+  }
   if (type === 'rta') {
     analysis.feedback = input.feedback === true;
     analysis.peakHold = input.peakHold === true;
@@ -70,5 +76,5 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.upper = number(input.upper, defaults.upper, analysis.lower + 1, 140);
     if (analysis.upper <= analysis.lower) analysis.upper = analysis.lower + 1;
   }
-  return { appearance, analysis };
+  return { appearance, analysis, header: pick(candidate?.header, headers.map(([key]) => key), 'auto') };
 }

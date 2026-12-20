@@ -136,3 +136,48 @@ input[type="color"] { width: 48px; padding: 2px !important; }
 .list [aria-current="true"] { background: var(--selected); }
 .floats .module-detail { font-size: 9px; }
 .floats .module-head { gap: 5px; }
+
+/* Auto and hidden keep the accessible 44 px menu over a reserved chart margin. */
+.wordmark img { display: block; width: 96px; height: 20px; object-fit: contain; }
+#compact { color: var(--action); border-color: var(--line); min-height: 36px; }
+.module-menu { position: relative; z-index: 2; }
+[data-mode="live"] .module:not([data-header="compact"]) .module-head {
+  position: absolute;
+  inset: 0 0 auto;
+  min-height: 22px;
+  height: 22px;
+  padding-right: 45px;
+  border: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+[data-mode="live"] .module:not([data-header="compact"]) .module-menu {
+  position: absolute;
+  right: 0;
+  top: 0;
+  pointer-events: auto;
+}
+[data-mode="live"] .module[data-header="auto"] .graph,
+[data-mode="live"] .module[data-header="auto"] .meter { margin-top: 22px; }
+[data-mode="live"] .module:not([data-header="compact"]) .graph-note { right: 47px; }
+[data-mode="live"] .module[data-header="hidden"] .module-title {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+[data-mode="live"] .module[data-header="hidden"] .module-head > :is(.module-icon, .module-detail) { display: none; }
+[data-mode="live"] .module:not([data-header="compact"]) .meter-value { padding-right: 38px; }
+.meter-demo { color: var(--warn); font: 9px 'DM Mono', monospace; }
+.editing .module:not(.is-max) .module-head::before { content: '⠿'; color: var(--action); }
+@media (max-width: 620px) {
+  .wordmark img { width: 72px; height: 18px; }
+  .workspace-picker { min-width: 36px; }
+  #compact { padding-inline: 4px; font-size: 12px; }
+}
+[data-mode="live"] .module[data-header="compact"] .module-head {
+  position: relative;
+  min-height: 32px;
+  height: 32px;
+  padding-right: 45px;
+}
+[data-mode="live"] .module[data-header="compact"] .module-menu { position: absolute; right: 0; top: 0; }
+[data-mode="live"] .module[data-header="compact"] .module-detail { display: none; }
+[data-mode="live"] .module[data-header="compact"] .graph-note { right: 47px; }

@@ -1,3 +1,4 @@
+import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
 import { cssGradient, paletteStops } from './gradient.js';
 import { defaultAppearance, metrics, registry } from './registry.js';
@@ -72,9 +73,6 @@ export class Dialogs {
           this.commit();
           this.dialog.close();
         }, () => this.workspaces())],
-        ['Compactar distribución', () => {
-          workspace.compact(this.views.columns()); this.commit(); this.dialog.close();
-        }, !workspace.editing],
         ['Restablecer layout', () => this.show('Restablecer layout', contents => {
           contents.append(element('p', 'muted', 'Se recuperará la distribución inicial de este workspace.'));
           this.actions(contents, [['Cancelar', () => this.workspaces()], ['Restablecer', () => {
@@ -90,7 +88,7 @@ export class Dialogs {
     if (!this.workspace.editing) return;
     this.show('Agregar módulo', body => {
       const options = select([['dock', 'Acoplado'], ['float', 'Flotante']], 'dock', () => {});
-      body.append(field('Posición', options));
+      body.append(field('Posición', options), element('p', 'muted', 'Las variantes se eligen en Analysis de cada módulo.'));
       const list = element('div', 'list');
       for (const [type, definition] of Object.entries(registry)) {
         const item = button('', () => {
@@ -133,6 +131,9 @@ export class Dialogs {
   appearance(body, module) {
     const appearance = module.config.appearance;
     const update = diff => this.update(module, 'appearance', diff);
+    body.append(field('Encabezado', select(headers, module.config.header, header => {
+      this.workspace.configure(module.id, { ...module.config, header }); this.commit();
+    })));
     const group = ['Spectral', 'Ice', 'Heat', 'Custom'];
     body.append(field('Paleta', select(group, appearance.palette, value => {
       if (value === 'Custom') return this.gradient(module);
@@ -209,6 +210,13 @@ export class Dialogs {
   analysis(body, module) {
     const { analysis } = module.config;
     const update = diff => this.update(module, 'analysis', diff);
+    if (modes[module.type]) body.append(field('Visualización', select(modes[module.type], analysis.mode, mode => {
+      update({ mode }); this.module(module.id, 'Analysis');
+    })));
+    if (analysis.mode === 'bands') body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => update({ bandWidth }))));
+    if (['difference', 'feedback', 'stability', 'balance', 'drift'].includes(analysis.mode)) {
+      body.append(element('p', 'muted', 'Visualización de datos sintéticos en Demo.'));
+    }
     if (module.type === 'rta') {
       body.append(field('Marcadores de feedback · Demo', checkbox(analysis.feedback, feedback => update({ feedback }))),
         field('Resolución futura', select(['2048', '4096', '8192', '16384'], analysis.resolution, resolution => update({ resolution }))),

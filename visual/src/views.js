@@ -1,7 +1,8 @@
+import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
-import { drawChart, frequencyLabel } from './charts.js';
+import { chartBox, drawChart, frequencyLabel } from './charts.js';
 import { clamp, cssGradient } from './gradient.js';
-import { absoluteLevel, frameLabels, noSignal, sourceFrame } from './providers.js';
+import { absoluteLevel, demoMeterLevel, frameLabels, noSignal, sourceFrame } from './providers.js';
 import { metrics, registry } from './registry.js';
 import { button, element, icon } from './ui.js';
 import { floatingBox } from './workspace.js';
@@ -77,9 +78,9 @@ export class Views {
       const meter = element('div', 'meter');
       const track = element('div', 'meter-track');
       view.meter = { value: element('output', 'meter-value'), meta: element('span', 'meter-meta'),
-        track, bar: element('span'), limits: element('div', 'meter-limits') };
+        track, bar: element('span'), demo: element('span', 'meter-demo'), limits: element('div', 'meter-limits') };
       track.append(view.meter.bar);
-      meter.append(view.meter.value, view.meter.meta, track, view.meter.limits);
+      meter.append(view.meter.value, view.meter.meta, track, view.meter.demo, view.meter.limits);
       card.append(meter);
     } else {
       const graph = element('div', 'graph');
@@ -90,12 +91,17 @@ export class Views {
       graph.append(view.canvas, view.note);
       const foot = element('div', 'graph-foot');
       view.cursor = element('span');
-      foot.append(element('span', '', ({ rta: 'Hz · dBFS', target: 'Hz · dB relativos', spectrogram: 'Hz · Tiempo',
-        persistence: 'Hz · dBFS', waterfall: 'Hz · dBFS', history: 'Tiempo · SPL' })[module.type]), view.cursor);
+      view.unit = element('span');
+      foot.append(view.unit, view.cursor);
       view.canvas.addEventListener('pointermove', event => {
-        if (module.type === 'history') return;
+        const current = this.workspace.find(module.id);
+        if (!current || current.type === 'history' || current.type === 'diagnostics' && current.config.analysis.mode === 'balance' ||
+            current.type === 'spectrogram' && current.config.analysis.mode === 'radial') return;
         const rect = view.canvas.getBoundingClientRect();
-        const position = clamp((event.clientX - rect.left - 42) / Math.max(1, rect.width - 61), 0, 1);
+        const box = chartBox(rect.width, rect.height, this.overlay(current));
+        const horizontal = current.type === 'spectrogram' && current.config.analysis.mode === 'horizontal';
+        const position = clamp(horizontal ? 1 - (event.clientY - rect.top - box.y) / box.h :
+          (event.clientX - rect.left - box.x) / box.w, 0, 1);
         view.cursor.textContent = this.frame.status === 'none' ? '' : frequencyLabel(20 * 1000 ** position) + ' Hz';
       });
       view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
@@ -140,11 +146,15 @@ export class Views {
       const destination = module.id === max ? this.full : module.floating ? this.floats : this.dock;
       contents.get(destination).push(view.card);
       view.card.classList.toggle('is-max', module.id === max);
+      view.card.dataset.header = module.config.header;
+      view.card.dataset.visualization = module.config.analysis.mode ?? module.type;
       view.card.classList.toggle('frozen', this.frozen.has(module.id));
       view.card.style.setProperty('--span', module.span);
       view.card.style.setProperty('--rows', module.rows);
       view.card.style.setProperty('--opacity', module.config.appearance.background);
-      view.title.textContent = module.name;
+      const mode = modeName(module.type, module.config.analysis.mode);
+      view.title.textContent = module.name === registry[module.type].title && mode ? mode : module.name;
+      if (view.unit) view.unit.textContent = this.unit(module);
       view.menu.setAttribute('aria-label', 'Menú de ' + module.name);
       view.menu.setAttribute('aria-haspopup', 'dialog');
       const { analysis } = module.config;
@@ -242,24 +252,43 @@ export class Views {
       if (!view?.visible || (max && module.id !== max)) continue;
       const frozen = this.frozen.get(module.id);
       const displayed = frozen?.frame ?? frame;
-      const scrolling = !frozen && module.type === 'spectrogram' && displayed.history?.length > 0;
+      const scrolling = !frozen && module.type === 'spectrogram' && module.config.analysis.mode !== 'radial' && displayed.history?.length > 0;
       if (!view.dirty && displayed === view.frame && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
       if (view.meter) this.paintMeter(view.meter, module, displayed);
-      else {
-        drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
+      else if (module.type === 'history') view.unit.textContent = displayed.status === 'demo' ? 'Tiempo · dB relativos' : 'Tiempo · SPL';
+      if (!view.meter) {
+        drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now, this.overlay(module));
         view.note.textContent = displayed.status === 'demo' ? 'Demo' : '';
       }
     }
     if (this.provider !== noSignal) this.schedule();
   }
 
+  overlay(module) { return !this.workspace.editing && module.config.header !== 'compact'; }
+
+  unit(module) {
+    const mode = module.config.analysis.mode;
+    if (module.type === 'spectrogram') {
+      if (mode === 'radial') return 'Hz angular · Actual al exterior';
+      if (mode === 'difference') return 'Hz · Diferencia ±12 dB';
+      if (mode === 'feedback') return 'Hz · Intensidad sintética';
+      return mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
+    }
+    if (module.type === 'diagnostics') return { stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos', drift: 'Hz · Δ dB respecto al inicio' }[mode];
+    if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel';
+    return ({ rta: 'Hz · dBFS', target: 'Hz · dB relativos', persistence: 'Hz · dBFS', waterfall: 'Hz · dBFS',
+      history: 'Tiempo · SPL' })[module.type];
+  }
+
   paintMeter(visual, module, frame) {
     const { metric, lower, upper, integration } = module.config.analysis;
     const { appearance } = module.config;
     const level = absoluteLevel(frame, metric, integration);
-    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, level]);
+    const demo = frame.status === 'demo';
+    const relative = demo ? Math.round(demoMeterLevel(Math.floor(frame.timeMs / 100) / 10, metric)) : null;
+    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, level, relative]);
     if (key === visual.key) return;
     visual.key = key;
     visual.value.textContent = level === null ? '—' : level.toFixed(1) + ' dB SPL';
@@ -267,7 +296,10 @@ export class Views {
       ? (frame.status === 'invalid' ? frameLabels.invalid :
         frame.calibration?.status === 'valid' ? 'Sin datos SPL' : 'Sin calibración SPL')
       : [metric, metrics[metric].integration ? integration + ' s' : metrics[metric].time].filter(Boolean).join(' · ');
-    visual.bar.style.width = level === null ? '0%' : clamp((level - lower) / (upper - lower), 0, 1) * 100 + '%';
+    visual.bar.style.width = demo ? (relative + 35) * 4 + '%' :
+      level === null ? '0%' : clamp((level - lower) / (upper - lower), 0, 1) * 100 + '%';
+    visual.demo.hidden = !demo;
+    visual.demo.textContent = demo ? 'Demo · ' + relative + ' dB rel.' : '';
     visual.track.style.height = Math.ceil(appearance.line * 1.8) + 'px';
     visual.bar.style.background = cssGradient(appearance);
     visual.bar.style.opacity = String(appearance.fill);

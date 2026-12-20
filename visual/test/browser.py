@@ -71,35 +71,36 @@ with sync_playwright() as p:
     assert page.evaluate("""async () => {
       const manifestURL = document.querySelector('link[rel=manifest]').href;
       const manifest = await (await fetch(manifestURL)).json();
-      const mark = document.querySelector('.wordmark .logo');
+      const mark = document.querySelector('#wordmark');
       const assets = [
-        [mark.src, 32, false],
-        [document.querySelector('link[rel=apple-touch-icon]').href, 180, true],
-        ...manifest.icons.map(icon => [new URL(icon.src, manifestURL).href, parseInt(icon.sizes), true])
+        [mark.src, 288, 60, false, true],
+        [document.querySelector('link[rel=icon]').href, 32, 32, true, false],
+        [document.querySelector('link[rel=apple-touch-icon]').href, 180, 180, true, true],
+        ...manifest.icons.map(icon => [new URL(icon.src, manifestURL).href, parseInt(icon.sizes), parseInt(icon.sizes), true, true])
       ];
-      for (const [url, size, opaque] of assets) {
+      for (const [url, width, height, opaque, wordmark] of assets) {
         if (!new URL(url).pathname.startsWith('/Spectra/visual/assets/spectra-')) return false;
         const response = await fetch(url);
         if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/png')) return false;
         const image = new Image();
         image.src = url;
         await image.decode();
-        if (image.naturalWidth !== size || image.naturalHeight !== size) return false;
+        if (image.naturalWidth !== width || image.naturalHeight !== height) return false;
         const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = size;
+        canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(image, 0, 0);
-        const pixels = ctx.getImageData(0, 0, size, size).data;
+        const pixels = ctx.getImageData(0, 0, width, height).data;
         let cyan = 0, white = 0, clear = 0;
         for (let i = 0; i < pixels.length; i += 4) {
           if (pixels[i + 3] < 250) clear++;
           else if (pixels[i] < 40 && pixels[i + 1] > 170 && pixels[i + 2] > 200) cyan++;
           else if (pixels[i] > 180 && pixels[i + 1] > 180 && pixels[i + 2] > 180) white++;
         }
-        if (cyan < size * size * .07 || (opaque && (white < size * size * .01 || clear))) return false;
+        if (cyan < width * height * .018 || (wordmark && white < width * height * .01) || (opaque && clear)) return false;
       }
       const rect = mark.getBoundingClientRect();
-      return rect.width >= 12 && rect.height >= 12 &&
+      return rect.width >= 72 && rect.height >= 16 &&
         document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === mark &&
         getComputedStyle(mark).visibility === 'visible';
     }"""), 'The displayed brand and PNG icons must contain the cyan mark at the correct size and MIME'
@@ -262,9 +263,55 @@ with sync_playwright() as p:
     docked_meter = page.locator('.dock .module[data-type=meter]')
     assert docked_meter.bounding_box()['y'] >= expanded['y'] + expanded['height']
     assert custom_rta.bounding_box() == expanded
-    page.locator('#workspace-picker').click()
-    page.get_by_role('button', name='Compactar distribución', exact=True).click()
-    expect(page.locator('dialog')).to_be_hidden()
+    custom_rta.locator('.module-menu').click()
+    page.get_by_role('button', name='Module', exact=True).click()
+    page.get_by_label('Fila', exact=True).fill('9')
+    page.get_by_role('button', name='Mover a esta celda', exact=True).click()
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
+    assert custom_rta.evaluate("(card) => card.style.getPropertyValue('--row')") == '9'
+    compact = page.get_by_role('button', name='Compactar distribución', exact=True)
+    expect(compact).to_be_visible()
+    floating_before = page.locator('.floats .module').first.bounding_box()
+    compact.click()
+    assert int(custom_rta.evaluate("(card) => card.style.getPropertyValue('--row')")) < 9
+    assert page.locator('.floats .module').first.bounding_box() == floating_before
+
+    # Every visual family is reachable through Add and every variant through Analysis.
+    catalog = [
+        ('rta', None, ['bands', 'continuous']),
+        ('target', 'Target Curve', ['deviation', 'curve']),
+        ('spectrogram', 'Spectrogram 2D', ['horizontal', 'bands', 'difference', 'radial', 'feedback', 'vertical']),
+        ('persistence', 'Spectral Persistence', ['density', 'traces']),
+        ('waterfall', 'Waterfall 3D', []),
+        ('diagnostics', 'Diagnóstico espectral', ['balance', 'drift', 'stability']),
+        ('history', 'SPL History', []),
+    ]
+    for kind, label, variants in catalog:
+        if label:
+            page.locator('#add').click()
+            page.locator('dialog').get_by_role('button', name=label).click()
+        module = page.locator(f'.dock .module[data-type="{kind}"]').first
+        expect(module.locator('canvas')).to_be_visible()
+        if variants:
+            module.locator('.module-menu').click()
+            page.get_by_role('button', name='Analysis', exact=True).click()
+            for mode in variants:
+                page.get_by_label('Visualización').select_option(mode)
+                expect(module).to_have_attribute('data-visualization', mode)
+                page.wait_for_timeout(100)
+            page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
+    custom_rta.locator('.module-menu').click()
+    expect(custom_rta).to_have_attribute('data-header', 'auto')
+    page.get_by_label('Encabezado').select_option('compact')
+    expect(custom_rta).to_have_attribute('data-header', 'compact')
+    page.get_by_label('Encabezado').select_option('hidden')
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
+    page.locator('#mode').click()
+    expect(compact).to_be_hidden()
+    expect(custom_rta).to_have_attribute('data-header', 'hidden')
+    expect(custom_rta.locator('.module-menu')).to_be_visible()
+    page.locator('#mode').click()
+    expect(custom_rta.locator('.resize')).to_be_visible()
     page.locator('#workspace-picker').click()
     page.get_by_role('button', name='FOH Master', exact=True).click()
     page.locator('#settings').click()
@@ -277,6 +324,9 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Cerrar', exact=True).click()
     page.set_viewport_size({'width': 820, 'height': 1180})
     page.wait_for_timeout(250)
+    expect(compact).to_be_in_viewport()
+    expect(page.locator('#wordmark')).to_be_in_viewport()
+    expect(page.locator('#wordmark')).to_have_attribute('src', './assets/spectra-wordmark-day-v4.png')
     assert page.evaluate("""() => [...document.querySelectorAll('.floats .module')].every(card => {
       const bounds = document.querySelector('#workspace').getBoundingClientRect(), rect=card.getBoundingClientRect();
       return rect.left >= bounds.left && rect.top >= bounds.top && rect.right <= bounds.right+.5 && rect.bottom <= bounds.bottom+.5;
@@ -307,9 +357,10 @@ with sync_playwright() as p:
       const version = (await caches.keys()).find(name => name.startsWith('spectra-visual:' + scope + ':'));
       const cache = await caches.open(version);
       const requests = await cache.keys();
-      return ['spectra-mark-v3.png', 'spectra-touch-v3.png', 'spectra-icon-v3-192.png', 'spectra-icon-v3-512.png']
+      return ['spectra-wordmark-v4.png', 'spectra-wordmark-day-v4.png', 'spectra-favicon-v4.png',
+        'spectra-touch-v4.png', 'spectra-icon-v4-192.png', 'spectra-icon-v4-512.png']
         .every(name => requests.some(request => request.url === scope + 'assets/' + name)) &&
-        !requests.some(request => request.url.endsWith('/assets/apple-touch-icon.png'));
+        !requests.some(request => request.url.includes('-v3'));
     }"""), 'The active service worker must cache the versioned graphics'
     if pages_root:
         assert page.evaluate("""async () => {

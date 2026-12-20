@@ -1,3 +1,4 @@
+import { diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } from './variants.js';
 import { clamp, canvasGradient } from './gradient.js';
 import { absoluteLevel, frameLabels } from './providers.js';
 import { displaySpectrum, traceSpectrum } from './spectrum.js';
@@ -95,35 +96,62 @@ function axes(ctx, box, theme, appearance, labels, y, frequency) {
   }
 }
 
-export function drawChart(canvas, module, frame, theme, cache, now) {
+export function chartBox(width, height, overlay = false) {
+  return { x: 42, y: 13, w: Math.max(1, width - (overlay ? 91 : 61)), h: Math.max(1, height - 37) };
+}
+
+export function drawChart(canvas, module, frame, theme, cache, now, overlay = false) {
   const prepared = prepare(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
   const { appearance, analysis } = module.config;
-  const box = { x: 42, y: 13, w: Math.max(1, width - 61), h: Math.max(1, height - 37) };
+  const box = chartBox(width, height, overlay);
   const { x, y, w, h } = box;
   const target = module.type === 'target';
   const waterfall = module.type === 'waterfall';
   const persistence = module.type === 'persistence';
   const spectrogram = module.type === 'spectrogram';
   const spl = module.type === 'history';
-  const lower = spl ? analysis.lower : target ? -12 : -90;
-  const upper = spl ? analysis.upper : target ? 12 : 0;
+  const diagnostic = module.type === 'diagnostics';
+  const demo = frame.status === 'demo';
+  const horizontal = spectrogram && analysis.mode === 'horizontal';
+  const radial = spectrogram && analysis.mode === 'radial';
+  const balance = diagnostic && analysis.mode === 'balance';
+  const stability = diagnostic && analysis.mode === 'stability';
+  const lower = spl ? (demo ? -35 : analysis.lower) : stability ? 0 : target || diagnostic ? -12 : -90;
+  const upper = spl ? (demo ? -10 : analysis.upper) : stability ? 8 : target || diagnostic ? 12 : 0;
   const plotY = value => y + (upper - clamp(value, lower, upper)) / (upper - lower) * h;
   const plotX = i => x + logPosition(frame.frequencies[i]) * w;
-  const drawable = frame.status === 'demo' || frame.status === 'real';
+  const drawable = demo || (frame.status === 'real' && !diagnostic &&
+    !(spectrogram && ['difference', 'feedback'].includes(analysis.mode)));
   ctx.fillStyle = theme.plot;
   ctx.fillRect(x, y, w, h);
 
-  if (drawable && spectrogram) drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now);
-  const values = spectrogram ? [0, .25, .5, .75, 1] : target ? [-12, -6, 0, 6, 12] :
-    spl ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
-      [-90, -75, -60, -45, -30, -15, 0];
-  axes(ctx, box, theme, appearance, values.map(value => ({ value, text: spectrogram ?
-    (value === 0 ? 'Ahora' : '-' + Number(analysis.seconds) * value + 's') : String(value) })),
-  spectrogram ? value => y + value * h : plotY, !spl);
+  if (drawable && spectrogram) drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now, theme);
+  if (drawable && persistence && analysis.mode === 'density' && frame.history) drawDensity(ctx, box, frame, appearance, analysis, cache);
 
-  if (!drawable || !frame.frequencies || (spl && absoluteLevel(frame, analysis.metric, analysis.integration) === null)) {
+  if (!radial && !balance) {
+    const values = horizontal ? [20, 63, 250, 1000, 4000, 16000] :
+      spectrogram ? [0, .25, .5, .75, 1] : stability ? [0, 2, 4, 6, 8] :
+        target || diagnostic ? [-12, -6, 0, 6, 12] :
+          spl ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
+            [-90, -75, -60, -45, -30, -15, 0];
+    const axis = horizontal ? value => y + (1 - logPosition(value)) * h :
+      spectrogram ? value => y + value * h : plotY;
+    axes(ctx, box, theme, appearance, values.map(value => ({ value, text: horizontal ? frequencyLabel(value) :
+      spectrogram ? (value === 0 ? 'Ahora' : '-' + Number(analysis.seconds) * value + 's') : String(value) })),
+    axis, !spl && !horizontal);
+  }
+  if (horizontal || spl) {
+    ctx.font = '10px "DM Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = theme.muted;
+    for (const ratio of [0, .25, .5, .75, 1]) {
+      ctx.fillText(ratio === 1 ? 'Ahora' : '-' + Number(analysis.seconds) * (1 - ratio) + 's', x + ratio * w, y + h + 16);
+    }
+  }
+
+  if (!drawable || !frame.frequencies || (spl && !demo && absoluteLevel(frame, analysis.metric, analysis.integration) === null)) {
     if (width > 118 && height > 65) {
       ctx.font = '13px Jost, sans-serif';
       ctx.fillStyle = theme.muted;
@@ -139,21 +167,34 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   ctx.clip();
   ctx.lineWidth = appearance.line;
   ctx.strokeStyle = canvasGradient(ctx, appearance, x, y, w, h);
-  if (target && frame.reference?.length && frame.response?.length) {
-    polyline(ctx, frame.reference, plotX, value => plotY(value + analysis.tolerance));
-    for (let i = frame.reference.length - 1; i >= 0; i--) ctx.lineTo(plotX(i), plotY(frame.reference[i] - analysis.tolerance));
+  if (spl && demo) {
+    polyline(ctx, demoHistory(frame, analysis), index => x + index / 120 * w, plotY);
+    ctx.stroke();
+  } else if (diagnostic && frame.history?.length) {
+    if (balance) drawBalance(ctx, box, frame, appearance, theme);
+    else {
+      const trace = diagnosticTrace(frame, analysis, cache.diagnostic ??= {});
+      polyline(ctx, trace, plotX, plotY);
+      ctx.stroke();
+    }
+  } else if (target && frame.reference?.length && frame.response?.length) {
+    const deviation = analysis.mode === 'deviation';
+    const reference = deviation ? frame.reference.map(() => 0) : frame.reference;
+    const response = deviation ? frame.response.map((value, i) => value - frame.reference[i]) : frame.response;
+    polyline(ctx, reference, plotX, value => plotY(value + analysis.tolerance));
+    for (let i = reference.length - 1; i >= 0; i--) ctx.lineTo(plotX(i), plotY(reference[i] - analysis.tolerance));
     ctx.closePath();
     ctx.fillStyle = ctx.strokeStyle;
     ctx.globalAlpha = appearance.fill * .5;
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.setLineDash([4, 4]);
-    polyline(ctx, frame.reference, plotX, plotY);
+    polyline(ctx, reference, plotX, plotY);
     ctx.stroke();
     ctx.setLineDash([]);
-    polyline(ctx, frame.response, plotX, plotY);
+    polyline(ctx, response, plotX, plotY);
     ctx.stroke();
-  } else if ((waterfall || persistence) && frame.history?.length) {
+  } else if ((waterfall || (persistence && analysis.mode !== 'density')) && frame.history?.length) {
     const count = waterfall ? 24 : 32;
     const stride = Math.max(1, Math.floor((persistence ? Math.min(frame.history.length, Number(analysis.seconds) * 6) : frame.history.length) / count));
     for (let i = count - 1; i >= 0; i--) {
@@ -175,18 +216,21 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     }
   } else if (module.type === 'rta' && frame.spectrum?.length) {
     const trace = displaySpectrum(frame, analysis, cache.rta ??= {});
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    traceSpectrum(ctx, trace, plotX, plotY, analysis.interpolation === 'curve');
-    ctx.stroke();
-    if (trace.every(Number.isFinite)) {
-      ctx.lineTo(plotX(trace.length - 1), y + h);
-      ctx.lineTo(plotX(0), y + h);
-      ctx.closePath();
-      ctx.globalAlpha = appearance.fill * .62;
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.fill();
-      ctx.globalAlpha = 1;
+    if (analysis.mode === 'bands') drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance, cache);
+    else {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      traceSpectrum(ctx, trace, plotX, plotY, analysis.interpolation === 'curve');
+      ctx.stroke();
+      if (trace.every(Number.isFinite)) {
+        ctx.lineTo(plotX(trace.length - 1), y + h);
+        ctx.lineTo(plotX(0), y + h);
+        ctx.closePath();
+        ctx.globalAlpha = appearance.fill * .62;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
     }
     if (analysis.feedback && frame.status === 'demo') markers(ctx, frame.feedback ?? [], box, plotY, appearance.markers);
   }
