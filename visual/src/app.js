@@ -10,6 +10,11 @@ try { storage = window.localStorage; } catch { storage = null; }
 const workspace = new Workspace(load(storage));
 const toolbar = get('toolbar');
 let demo = false, currentStatus = 'none', hideTimer, noticeTimer, storageWarning = false;
+let keyboardNavigation = false;
+document.addEventListener('pointerdown', () => { keyboardNavigation = false; }, { capture: true });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') keyboardNavigation = true;
+}, { capture: true });
 const notify = message => {
   const node = get('notice');
   node.hidden = false;
@@ -24,7 +29,7 @@ function reveal() {
   clearTimeout(hideTimer);
   if (!workspace.editing && workspace.data.autoHide) {
     hideTimer = setTimeout(() => {
-      if (get('dialog').open || toolbar.querySelector(':focus-visible')) {
+      if (get('dialog').open || (keyboardNavigation && toolbar.contains(document.activeElement))) {
         reveal();
         return;
       }
@@ -82,7 +87,9 @@ get('demo').onclick = () => {
   views.use(demo ? createDemoProvider() : noSignal);
 };
 toolbar.addEventListener('pointerdown', reveal);
-toolbar.addEventListener('focusout', () => queueMicrotask(reveal));
+toolbar.addEventListener('focusout', () => queueMicrotask(() => {
+  if (!toolbar.hidden) reveal();
+}));
 get('dialog').addEventListener('close', reveal);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !get('dialog').open && workspace.maximized) {
