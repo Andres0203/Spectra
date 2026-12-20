@@ -19,7 +19,7 @@ export class Views {
     this.resize = new ResizeObserver(entries => {
       if (entries.some(entry => entry.target === root)) { this.position(); this.placeDock(); }
       for (const entry of entries) {
-        const view = this.views.get(entry.target.dataset.module);
+        const view = this.views.get(entry.target.closest('.module')?.dataset.module);
         if (view) view.dirty = true;
       }
       this.schedule();
@@ -68,19 +68,26 @@ export class Views {
     const title = element('h2', 'module-title');
     title.id = 'module-' + module.id;
     card.setAttribute('aria-labelledby', title.id);
+    const identity = element('span', 'module-identity');
     const sub = element('span', 'module-detail');
+    const state = element('span', 'module-state');
+    const grip = button('⠿', null, 'module-grip icon-button');
     const menu = button('⋮', () => this.onMenu(module.id), 'module-menu icon-button');
     const head = element('header', 'module-head');
-    head.append(icon(registry[module.type].icon), title, sub, menu);
-    card.append(head);
-    const view = { card, title, sub, menu, dirty: true, visible: true, cache: {} };
+    head.append(icon(registry[module.type].icon), title);
+    const controls = element('div', 'module-controls');
+    controls.append(menu);
+    card.append(head, controls, grip);
+    const view = { card, title, identity, sub, state, menu, grip, dirty: true, visible: true, cache: {} };
     if (module.type === 'meter') {
       const meter = element('div', 'meter');
       const track = element('div', 'meter-track');
       view.meter = { value: element('output', 'meter-value'), meta: element('span', 'meter-meta'),
         track, bar: element('span'), demo: element('span', 'meter-demo'), limits: element('div', 'meter-limits') };
       track.append(view.meter.bar);
-      meter.append(view.meter.value, view.meter.meta, track, view.meter.demo, view.meter.limits);
+      const label = element('div', 'meter-label');
+      label.append(identity, sub, state);
+      meter.append(label, view.meter.value, view.meter.meta, track, view.meter.demo, view.meter.limits);
       card.append(meter);
     } else {
       const graph = element('div', 'graph');
@@ -92,13 +99,13 @@ export class Views {
       const foot = element('div', 'graph-foot');
       view.cursor = element('span');
       view.unit = element('span');
-      foot.append(view.unit, view.cursor);
+      foot.append(identity, view.unit, sub, state, view.cursor);
       view.canvas.addEventListener('pointermove', event => {
         const current = this.workspace.find(module.id);
         if (!current || current.type === 'history' || current.type === 'diagnostics' && current.config.analysis.mode === 'balance' ||
             current.type === 'spectrogram' && current.config.analysis.mode === 'radial') return;
         const rect = view.canvas.getBoundingClientRect();
-        const box = chartBox(rect.width, rect.height, this.overlay(current));
+        const box = chartBox(rect.width, rect.height);
         const horizontal = current.type === 'spectrogram' && current.config.analysis.mode === 'horizontal';
         const position = clamp(horizontal ? 1 - (event.clientY - rect.top - box.y) / box.h :
           (event.clientX - rect.left - box.x) / box.w, 0, 1);
@@ -106,6 +113,7 @@ export class Views {
       });
       view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
       card.append(graph, foot);
+      this.resize.observe(view.canvas);
     }
     const resize = button('', null, 'resize');
     resize.setAttribute('aria-label', 'Redimensionar ' + module.name);
@@ -115,9 +123,7 @@ export class Views {
       this.applyStack();
       this.persist();
     }, { capture: true });
-    head.addEventListener('pointerdown', event => {
-      if (!event.target.closest('button')) this.startDrag(event, module.id, 'move');
-    });
+    grip.addEventListener('pointerdown', event => this.startDrag(event, module.id, 'move'));
     resize.addEventListener('pointerdown', event => this.startDrag(event, module.id, 'size'));
     this.resize.observe(card);
     this.visibility.observe(card);
@@ -130,6 +136,7 @@ export class Views {
     for (const [id, view] of this.views) {
       if (live.has(id)) continue;
       this.resize.unobserve(view.card);
+      if (view.canvas) this.resize.unobserve(view.canvas);
       this.visibility.unobserve(view.card);
       view.card.remove();
       this.views.delete(id);
@@ -154,6 +161,8 @@ export class Views {
       view.card.style.setProperty('--opacity', module.config.appearance.background);
       const mode = modeName(module.type, module.config.analysis.mode);
       view.title.textContent = module.name === registry[module.type].title && mode ? mode : module.name;
+      view.identity.textContent = view.title.textContent;
+      view.grip.setAttribute('aria-label', 'Mover ' + module.name);
       if (view.unit) view.unit.textContent = this.unit(module);
       view.menu.setAttribute('aria-label', 'Menú de ' + module.name);
       view.menu.setAttribute('aria-haspopup', 'dialog');
@@ -164,7 +173,9 @@ export class Views {
           (analysis.feedback ? ' · Feedback Demo' : ''),
         spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS',
       };
-      view.sub.textContent = this.frozen.has(module.id) ? 'Freeze' : detail[module.type] ?? '';
+      view.sub.textContent = detail[module.type] ?? '';
+      view.state.textContent = this.frozen.has(module.id) ? 'Freeze' : '';
+      view.state.hidden = !this.frozen.has(module.id);
       view.dirty = true;
     }
     const grid = this.workspace.layout(this.columns());
@@ -241,6 +252,7 @@ export class Views {
       this.frozen.clear();
       for (const view of this.views.values()) {
         view.card.classList.remove('frozen');
+        view.state.hidden = true;
         view.dirty = true;
       }
     }
@@ -259,14 +271,12 @@ export class Views {
       if (view.meter) this.paintMeter(view.meter, module, displayed);
       else if (module.type === 'history') view.unit.textContent = displayed.status === 'demo' ? 'Tiempo · dB relativos' : 'Tiempo · SPL';
       if (!view.meter) {
-        drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now, this.overlay(module));
+        drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
         view.note.textContent = displayed.status === 'demo' ? 'Demo' : '';
       }
     }
     if (this.provider !== noSignal) this.schedule();
   }
-
-  overlay(module) { return !this.workspace.editing && module.config.header !== 'compact'; }
 
   unit(module) {
     const mode = module.config.analysis.mode;

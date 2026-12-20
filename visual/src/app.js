@@ -2,9 +2,11 @@ import { Dialogs } from './dialogs.js';
 import { createDemoProvider, frameLabels, noSignal } from './providers.js';
 import { load, save } from './storage.js';
 import { Views } from './views.js';
+import { startSplash } from './splash.js';
 import { Workspace } from './workspace.js';
 
 const get = id => document.getElementById(id);
+startSplash(get('startup'));
 let storage;
 try { storage = window.localStorage; } catch { storage = null; }
 const workspace = new Workspace(load(storage));
@@ -85,7 +87,7 @@ const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, n
 get('workspace-picker').onclick = () => dialogs.workspaces();
 get('settings').onclick = () => dialogs.settings();
 get('add').onclick = () => dialogs.add();
-get('compact').onclick = () => { workspace.compact(views.columns()); commit(); };
+get('compact').onclick = () => dialogs.compaction();
 get('empty-add').onclick = () => { workspace.setMode('edit'); commit(); dialogs.add(); };
 get('mode').onclick = () => { workspace.setMode(workspace.editing ? 'live' : 'edit'); commit(); };
 get('reveal').onclick = () => { reveal(); get('workspace-picker').focus(); };

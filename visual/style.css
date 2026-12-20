@@ -87,8 +87,6 @@ button[aria-pressed="true"], button[aria-selected="true"] { background: var(--se
 .meter-track > span { display: block; width: 0; height: 100%; background: var(--action); }
 .meter-limits { display: flex; justify-content: space-between; }
 .module.frozen .module-detail { color: var(--warn); }
-.editing .module:not(.is-max) .module-head { cursor: grab; touch-action: none; user-select: none; }
-.editing .module:not(.is-max) .module-head:active { cursor: grabbing; }
 .resize { position: absolute; right: 0; bottom: 0; width: 44px; min-height: 44px; display: none; z-index: 1; touch-action: none; }
 .resize::after { content: ''; position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px; border-right: 2px solid var(--action); border-bottom: 2px solid var(--action); }
 .editing .module:not(.is-max) .resize { display: block; cursor: nwse-resize; }
@@ -137,47 +135,69 @@ input[type="color"] { width: 48px; padding: 2px !important; }
 .floats .module-detail { font-size: 9px; }
 .floats .module-head { gap: 5px; }
 
-/* Auto and hidden keep the accessible 44 px menu over a reserved chart margin. */
+/* The menu and edit grip belong to the card, independent of its heading. */
 .wordmark img { display: block; width: 96px; height: 20px; object-fit: contain; }
 #compact { color: var(--action); border-color: var(--line); min-height: 36px; }
-.module-menu { position: relative; z-index: 2; }
-[data-mode="live"] .module:not([data-header="compact"]) .module-head {
+.module-controls {
   position: absolute;
-  inset: 0 0 auto;
-  min-height: 22px;
-  height: 22px;
-  padding-right: 45px;
-  border: 0;
+  inset: 0 0 auto auto;
+  display: flex;
+  align-items: start;
+  z-index: 4;
   pointer-events: none;
-  z-index: 1;
 }
-[data-mode="live"] .module:not([data-header="compact"]) .module-menu {
+.module-controls button { width: 44px; min-height: 44px; padding: 0; pointer-events: auto; }
+.module-grip { display: none; position: absolute; inset: auto auto 0 0; z-index: 4;
+  touch-action: none; cursor: grab; }
+.editing .module:not(.is-max) .module-grip { display: block; }
+.module[data-type="meter"] .module-grip { inset: 0 44px auto auto; }
+.module-head { min-height: 26px; height: 26px; padding-right: 90px; flex: 0 0 26px; }
+.module:not([data-header="compact"]) .module-head {
   position: absolute;
-  right: 0;
-  top: 0;
-  pointer-events: auto;
+  inline-size: 1px;
+  block-size: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
-[data-mode="live"] .module[data-header="auto"] .graph,
-[data-mode="live"] .module[data-header="auto"] .meter { margin-top: 22px; }
-[data-mode="live"] .module:not([data-header="compact"]) .graph-note { right: 47px; }
-[data-mode="live"] .module[data-header="hidden"] .module-title {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+.module:not([data-header="auto"]) .module-identity { display: none; }
+.module[data-header="hidden"] .graph-foot > .module-detail { display: none; }
+.module-identity { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.module-state { color: var(--warn); flex: none; }
+.graph-foot { gap: 8px; }
+.graph-foot > :nth-child(2), .graph-foot > :last-child { flex: none; }
+.graph-note { right: 49px; }
+.editing .module:not(.is-max) .graph-foot { height: 44px; padding-inline: 46px; }
+.meter-label {
+  display: flex; align-items: baseline; gap: 5px; min-height: 14px;
+  color: var(--muted); font: 9px 'DM Mono', monospace;
 }
-[data-mode="live"] .module[data-header="hidden"] .module-head > :is(.module-icon, .module-detail) { display: none; }
-[data-mode="live"] .module:not([data-header="compact"]) .meter-value { padding-right: 38px; }
+.meter { padding-right: 45px; }
+.module[data-header="hidden"] .meter-label { min-height: 0; }
 .meter-demo { color: var(--warn); font: 9px 'DM Mono', monospace; }
-.editing .module:not(.is-max) .module-head::before { content: '⠿'; color: var(--action); }
 @media (max-width: 620px) {
   .wordmark img { width: 72px; height: 18px; }
   .workspace-picker { min-width: 36px; }
   #compact { padding-inline: 4px; font-size: 12px; }
 }
-[data-mode="live"] .module[data-header="compact"] .module-head {
-  position: relative;
-  min-height: 32px;
-  height: 32px;
-  padding-right: 45px;
+
+#startup {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #080b12;
+  display: grid;
+  place-items: center;
+  touch-action: none;
 }
-[data-mode="live"] .module[data-header="compact"] .module-menu { position: absolute; right: 0; top: 0; }
-[data-mode="live"] .module[data-header="compact"] .module-detail { display: none; }
-[data-mode="live"] .module[data-header="compact"] .graph-note { right: 47px; }
+#startup svg {
+  display: block;
+  width: min(420px, 92vw);
+  color: #00bfef;
+  fill: currentColor;
+  filter: drop-shadow(0 0 4px rgb(0 191 239 / var(--splash-glow, 0)));
+}

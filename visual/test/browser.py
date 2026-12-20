@@ -53,8 +53,38 @@ with sync_playwright() as p:
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.goto(url)
+    page.add_init_script("""(() => {
+      const state = window.launchCheck = {};
+      const observer = new MutationObserver(() => {
+        const splash = document.querySelector('#startup');
+        if (!splash && state.start) {
+          state.duration = performance.now() - state.start;
+          observer.disconnect();
+          return;
+        }
+        const path = splash?.querySelector('path');
+        if (!path || splash.hidden) return;
+        state.start ||= performance.now();
+        const d = path.getAttribute('d');
+        if (!state.wave) state.wave = d;
+        const elapsed = performance.now() - state.start;
+        if (elapsed > 950 && (d.match(/L/g) || []).length > 50 && path.getBBox().height > 16) state.morph = d;
+        if (Number(splash.querySelector('circle').getAttribute('r')) > 5) state.logo = d;
+      });
+      observer.observe(document, { subtree: true, childList: true, attributes: true,
+        attributeFilter: ['d', 'r', 'hidden'] });
+    })()""")
+    def verify_splash():
+        expect(page.locator('#startup')).to_have_count(0, timeout=4000)
+        result = page.evaluate('window.launchCheck')
+        assert 1700 <= result['duration'] <= 2150, result.get('duration')
+        assert result['wave'].startswith('M') and result['wave'].count('L') > 50
+        assert result['morph'].count('L') > 50 and result['morph'] != result['wave']
+        assert result['logo'] != result['morph'] and len(result['logo']) > 50
+
+    page.goto(url, wait_until='domcontentloaded')
     expect(page.locator('.module')).to_have_count(6)
+    verify_splash()
     expect(page.locator('#signal')).to_have_text('Sin señal')
     assert page.locator('#add').is_disabled()
     expect(page.locator('.meter-value').first).to_have_text('—')
@@ -132,9 +162,11 @@ with sync_playwright() as p:
     # Chromium supplies real touch events; WebKit exercises the same PointerEvent path with a mouse.
     touch = context.new_cdp_session(page) if engine == 'chromium' else None
     def move_window(window, origin_x, origin_y):
-        header = window.locator('.module-head').bounding_box()
-        start_x, start_y = header['x'] + 22, header['y'] + 20
-        end_x, end_y = origin_x + 22, origin_y + 20
+        card_box = window.bounding_box()
+        handle = window.locator('.module-grip').bounding_box()
+        start_x = handle['x'] + 22 if handle else card_box['x'] + 22
+        start_y = handle['y'] + 22 if handle else card_box['y'] + 20
+        end_x, end_y = origin_x + start_x - card_box['x'], origin_y + start_y - card_box['y']
         if touch:
             touch.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': start_x, 'y': start_y}]})
             for i in range(1, 9):
@@ -216,13 +248,13 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Aplicar', exact=True).click()
     expect(page.get_by_label('Paleta')).to_have_value('Custom')
     page.get_by_role('button', name='Cerrar', exact=True).click()
-    # Drag a docked header onto a neighboring card and resize through its handle.
+    # Drag a docked card by its dedicated handle onto a neighboring card.
     target = page.locator('.dock .module[data-type=target]')
-    source_box = target.locator('.module-head').bounding_box()
-    target_box = card.locator('.module-head').bounding_box()
-    page.mouse.move(source_box['x'] + 30, source_box['y'] + 20)
+    source_box = target.locator('.module-grip').bounding_box()
+    target_box = card.bounding_box()
+    page.mouse.move(source_box['x'] + 22, source_box['y'] + 20)
     page.mouse.down()
-    page.mouse.move(target_box['x'] + 100, target_box['y'] + 20, steps=12)
+    page.mouse.move(target_box['x'] + 100, target_box['y'] + 40, steps=12)
     page.mouse.up()
     assert page.locator('.dock .module').first.get_attribute('data-type') == 'target'
     handle = card.locator('.resize').bounding_box()
@@ -272,9 +304,33 @@ with sync_playwright() as p:
     compact = page.get_by_role('button', name='Compactar distribución', exact=True)
     expect(compact).to_be_visible()
     floating_before = page.locator('.floats .module').first.bounding_box()
-    compact.click()
+    compact.tap()
+    page.get_by_role('button', name='Vertical', exact=True).tap()
     assert int(custom_rta.evaluate("(card) => card.style.getPropertyValue('--row')")) < 9
     assert page.locator('.floats .module').first.bounding_box() == floating_before
+    compact.tap()
+    page.get_by_role('button', name='Deshacer última compactación').tap()
+    assert custom_rta.evaluate("(card) => card.style.getPropertyValue('--row')") == '9'
+    compact.tap()
+    page.get_by_role('button', name='Automática', exact=True).tap()
+    page.set_viewport_size({'width': 820, 'height': 1180})
+    expect(compact).to_be_in_viewport()
+    docked_meter.locator('.module-menu').tap()
+    page.get_by_role('button', name='Module', exact=True).tap()
+    page.get_by_label('Columna', exact=True).fill('5')
+    page.get_by_role('button', name='Mover a esta celda', exact=True).tap()
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
+    read_column = "(card) => card.style.getPropertyValue('--col')"
+    assert docked_meter.evaluate(read_column) == '5'
+    portrait_float = page.locator('.floats .module').first.bounding_box()
+    compact.tap()
+    page.get_by_role('button', name='Horizontal', exact=True).tap()
+    assert docked_meter.evaluate(read_column) == '1'
+    assert page.locator('.floats .module').first.bounding_box() == portrait_float
+    compact.tap()
+    page.get_by_role('button', name='Deshacer última compactación').tap()
+    assert docked_meter.evaluate(read_column) == '5'
+    page.set_viewport_size({'width': 1366, 'height': 1024})
 
     # Every visual family is reachable through Add and every variant through Analysis.
     catalog = [
@@ -300,17 +356,33 @@ with sync_playwright() as p:
                 expect(module).to_have_attribute('data-visualization', mode)
                 page.wait_for_timeout(100)
             page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
-    custom_rta.locator('.module-menu').click()
-    expect(custom_rta).to_have_attribute('data-header', 'auto')
-    page.get_by_label('Encabezado').select_option('compact')
-    expect(custom_rta).to_have_attribute('data-header', 'compact')
-    page.get_by_label('Encabezado').select_option('hidden')
-    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
     page.locator('#mode').click()
+    expect(custom_rta).to_have_attribute('data-header', 'auto')
+    chart = custom_rta.locator('canvas')
+    menu = custom_rta.locator('.module-menu')
+    assert menu.bounding_box()['width'] >= 44 and menu.bounding_box()['height'] >= 44
+    auto_height = chart.bounding_box()['height']
+    menu.tap()
+    page.get_by_label('Encabezado').select_option('compact')
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
+    compact_height = chart.bounding_box()['height']
+    assert compact_height <= auto_height - 25
+    menu.tap()
+    page.get_by_label('Encabezado').select_option('hidden')
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
+    assert chart.bounding_box()['height'] >= compact_height + 25
+    page.wait_for_function("(id) => { const c = document.querySelector('[data-module=' + CSS.escape(id) + '] canvas'); return Math.abs(c.height - c.clientHeight * devicePixelRatio) <= 3; }",
+                           arg=custom_rta.get_attribute('data-module'))
     expect(compact).to_be_hidden()
     expect(custom_rta).to_have_attribute('data-header', 'hidden')
-    expect(custom_rta.locator('.module-menu')).to_be_visible()
+    menu.tap()
+    expect(page.locator('dialog')).to_be_visible()
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
     page.locator('#mode').click()
+    initial_box = custom_rta.bounding_box()
+    menu.tap()
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
+    assert custom_rta.bounding_box() == initial_box
     expect(custom_rta.locator('.resize')).to_be_visible()
     page.locator('#workspace-picker').click()
     page.get_by_role('button', name='FOH Master', exact=True).click()
@@ -380,10 +452,17 @@ with sync_playwright() as p:
         assert lab_page.evaluate('navigator.serviceWorker.controller === null')
         assert lab_page.evaluate('async () => !(await navigator.serviceWorker.getRegistration())'), 'LAB-A has an overlapping service-worker registration'
         lab_page.close()
+    reduced = context.new_page()
+    reduced.emulate_media(reduced_motion='reduce')
+    reduced.goto(url, wait_until='domcontentloaded')
+    expect(reduced.locator('.module')).to_have_count(3)
+    expect(reduced.locator('#startup')).to_have_count(0)
+    reduced.close()
     # Make offline verification deterministic in engines that do not emulate offline mode.
     server.shutdown()
     server.server_close()
     page.reload(wait_until='domcontentloaded')
+    verify_splash()
     expect(page.locator('#workspace-name')).to_have_text('Soundcheck')
     expect(page.locator('html')).to_have_attribute('data-theme','daylight')
     expect(page.locator('#signal')).to_have_text('Sin señal')

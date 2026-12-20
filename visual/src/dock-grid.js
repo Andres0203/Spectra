@@ -45,3 +45,37 @@ export function dockLayout(modules, columns = dockColumns, compact = false) {
 export function inDockOrder(a, b) {
   return a.row - b.row || a.column - b.column;
 }
+
+export const compactionModes = ['vertical', 'horizontal', 'auto'];
+
+export function compactDock(modules, layout, columns, mode) {
+  const ordered = [...layout].sort(([, a], [, b]) => mode === 'horizontal'
+    ? a.column - b.column || a.row - b.row : inDockOrder(a, b));
+  if (mode === 'auto') {
+    const byId = new Map(modules.map(module => [module.id, module]));
+    return dockLayout(ordered.map(([id]) => byId.get(id)), columns, true);
+  }
+  const axis = mode === 'vertical' ? 'row' : 'column';
+  const result = new Map(layout);
+  for (const [id, box] of ordered) {
+    let position = box[axis];
+    while (position > 0 && fitsDock({ ...box, [axis]: position - 1 }, result, columns, [id])) position--;
+    result.set(id, { ...box, [axis]: position });
+  }
+  return result;
+}
+
+export function validCompactionUndo(record, modules) {
+  if (!record || ![1, dockColumns].includes(record.columns) || !Array.isArray(record.placements)) return false;
+  const docked = new Map(modules.filter(module => !module.floating).map(module => [module.id, module]));
+  if (record.placements.length !== docked.size) return false;
+  const layout = new Map();
+  for (const item of record.placements) {
+    const module = docked.get(item?.id);
+    if (!module || layout.has(item.id)) return false;
+    const box = { column: item.column, row: item.row, ...dockSize(module, record.columns) };
+    if (!fitsDock(box, layout, record.columns)) return false;
+    layout.set(item.id, box);
+  }
+  return true;
+}

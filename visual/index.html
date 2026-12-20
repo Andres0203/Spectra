@@ -11,9 +11,15 @@
   <link rel="apple-touch-icon" type="image/png" sizes="180x180" href="./assets/spectra-touch-v4.png">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/spectra-favicon-v4.png">
   <link rel="manifest" href="./manifest.webmanifest">
+  <style>html { background: #080B12; }</style>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <div id="startup" aria-hidden="true" hidden>
+    <svg viewBox="0 0 380 94" fill-rule="evenodd" focusable="false">
+      <circle cx="38.02" cy="46" r="0" fill="#00BFEF"></circle>
+    </svg>
+  </div>
   <header id="toolbar" class="toolbar">
     <div class="wordmark"><img id="wordmark" src="./assets/spectra-wordmark-v4.png" alt="SPECTRA" width="96" height="20"></div>
     <button id="workspace-picker" class="workspace-picker" aria-haspopup="dialog"><span id="workspace-name"></span> <span aria-hidden="true">⌄</span></button>
@@ -21,7 +27,7 @@
     <span id="signal" class="signal" role="status">Sin señal</span>
     <button id="demo" aria-pressed="false">Demo</button>
     <button id="add" aria-haspopup="dialog" title="Agregar módulo">＋ <span>Agregar módulo</span></button>
-    <button id="compact" aria-label="Compactar distribución" hidden>Compactar</button>
+    <button id="compact" aria-label="Compactar distribución" aria-haspopup="dialog" hidden>Compactar</button>
     <button id="mode" aria-pressed="false"><span class="mode-dot"></span> <span id="mode-name">Live</span></button>
     <button id="settings" class="icon-button" aria-label="Ajustes" title="Ajustes">⚙</button>
   </header>

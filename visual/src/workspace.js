@@ -1,4 +1,4 @@
-import { dockColumns, dockKey, dockLayout, dockSize, fitsDock, inDockOrder } from './dock-grid.js';
+import { compactDock, compactionModes, dockColumns, dockKey, dockLayout, dockSize, fitsDock, inDockOrder, validCompactionUndo } from './dock-grid.js';
 import { clamp, number } from './gradient.js';
 import { cleanName, knownType, normalizeConfig, registry } from './registry.js';
 
@@ -102,6 +102,7 @@ export function recover(candidate) {
     const modules = safeModules(layout?.modules);
     if (modules) {
       data.layouts[key] = { title: cleanName(layout.title, presets[key]?.title ?? 'Workspace'), modules };
+      if (validCompactionUndo(layout.compactionUndo, modules)) data.layouts[key].compactionUndo = layout.compactionUndo;
       if (key.startsWith('user-')) data.layouts[key].baseline = safeModules(layout.baseline) ?? structuredClone(modules);
     }
   }
@@ -159,7 +160,7 @@ export class Workspace {
     const module = createInstance(type, options);
     this.current.modules.push(module);
     if (module.floating) this.stack(module.id);
-    else this.placeDocked();
+    else { this.clearCompaction(); this.placeDocked(); }
     return module;
   }
 
@@ -180,6 +181,8 @@ export class Workspace {
 
   remove(id) {
     if (!this.editing) return;
+    const module = this.find(id);
+    if (module && !module.floating) this.clearCompaction();
     this.current.modules = this.current.modules.filter(module => module.id !== id);
     if (this.maximized === id) this.maximized = null;
   }
@@ -197,6 +200,7 @@ export class Workspace {
   float(id) {
     const module = this.find(id);
     if (!this.editing || !module) return;
+    this.clearCompaction();
     const { appearance } = module.config;
     const defaultOpacity = module.floating ? .82 : .65;
     module.floating = !module.floating;
@@ -248,11 +252,13 @@ export class Workspace {
     if (!this.editing || !current) return false;
     const destination = { ...current, column, row };
     if (fitsDock(destination, layout, columns, [id])) {
+      if (current.column !== column || current.row !== row) this.clearCompaction();
       this.writeDock(this.find(id), destination, columns);
       return true;
     }
     const other = layout.get(swap);
     if (!other || other.span !== current.span || other.rows !== current.rows) return false;
+    this.clearCompaction();
     this.writeDock(this.find(swap), current, columns);
     this.writeDock(this.find(id), other, columns);
     return true;
@@ -268,12 +274,27 @@ export class Workspace {
     if (endpoint) this.moveDock(id, endpoint.column, endpoint.row, columns, before);
   }
 
-  compact(columns = dockColumns) {
-    if (!this.editing) return;
-    const layout = this.layout(columns);
-    const ordered = this.current.modules.filter(module => layout.has(module.id))
-      .sort((a, b) => inDockOrder(layout.get(a.id), layout.get(b.id)));
-    for (const [id, box] of dockLayout(ordered, columns, true)) this.writeDock(this.find(id), box, columns);
+  clearCompaction() { delete this.current.compactionUndo; }
+
+  get canUndoCompaction() { return this.editing && Boolean(this.current.compactionUndo); }
+
+  compact(columns = dockColumns, mode = 'auto') {
+    if (!this.editing || !compactionModes.includes(mode) || ![1, dockColumns].includes(columns)) return false;
+    const before = this.layout(columns);
+    const after = compactDock(this.current.modules, before, columns, mode);
+    if ([...after].every(([id, box]) => before.get(id).row === box.row && before.get(id).column === box.column)) return false;
+    this.current.compactionUndo = { columns,
+      placements: [...before].map(([id, { column, row }]) => ({ id, column, row })) };
+    for (const [id, box] of after) this.writeDock(this.find(id), box, columns);
+    return true;
+  }
+
+  undoCompaction() {
+    if (!this.canUndoCompaction) return false;
+    const { columns, placements } = this.current.compactionUndo;
+    for (const entry of placements) this.writeDock(this.find(entry.id), entry, columns);
+    this.clearCompaction();
+    return true;
   }
 
   resizeDock(id, span, rows, columns = dockColumns) {
@@ -284,6 +305,7 @@ export class Workspace {
     rows = Math.round(number(rows, module.rows, 2, 12));
     const next = { ...current, span: Math.min(span, columns), rows };
     if (!fitsDock(next, layout, columns, [id])) return false;
+    if (module.span !== span || module.rows !== rows) this.clearCompaction();
     module.span = span;
     module.rows = rows;
     return true;
@@ -309,6 +331,7 @@ export class Workspace {
 
   reset() {
     if (!this.editing) return;
+    this.clearCompaction();
     if (Object.hasOwn(presets, this.data.active)) this.data.layouts[this.data.active] = initial(this.data.active);
     else this.current.modules = structuredClone(this.current.baseline);
     this.placeDocked();

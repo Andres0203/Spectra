@@ -96,16 +96,16 @@ function axes(ctx, box, theme, appearance, labels, y, frequency) {
   }
 }
 
-export function chartBox(width, height, overlay = false) {
-  return { x: 42, y: 13, w: Math.max(1, width - (overlay ? 91 : 61)), h: Math.max(1, height - 37) };
+export function chartBox(width, height) {
+  return { x: 42, y: 13, w: Math.max(1, width - 89), h: Math.max(1, height - 37) };
 }
 
-export function drawChart(canvas, module, frame, theme, cache, now, overlay = false) {
+export function drawChart(canvas, module, frame, theme, cache, now) {
   const prepared = prepare(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
   const { appearance, analysis } = module.config;
-  const box = chartBox(width, height, overlay);
+  const box = chartBox(width, height);
   const { x, y, w, h } = box;
   const target = module.type === 'target';
   const waterfall = module.type === 'waterfall';

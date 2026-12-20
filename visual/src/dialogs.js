@@ -84,6 +84,31 @@ export class Dialogs {
     });
   }
 
+  compaction() {
+    if (!this.workspace.editing) return;
+    this.show('Compactar distribución', body => {
+      const choices = [['vertical', 'Vertical', 'Desplaza hacia arriba'],
+        ['horizontal', 'Horizontal', 'Desplaza hacia la izquierda'],
+        ['auto', 'Automática', 'Aprovecha los huecos de la cuadrícula']];
+      const list = element('div', 'list');
+      for (const [mode, label, detail] of choices) {
+        const item = button(label, () => {
+          const changed = this.workspace.compact(this.views.columns(), mode);
+          this.dialog.close();
+          this.commit();
+          if (!changed) this.notify('La distribución ya está compactada en esa dirección.');
+        });
+        item.append(element('span', 'muted', detail));
+        item.setAttribute('aria-label', label);
+        list.append(item);
+      }
+      body.append(list);
+      this.actions(body, [['Deshacer última compactación', () => {
+        this.workspace.undoCompaction(); this.dialog.close(); this.commit();
+      }, !this.workspace.canUndoCompaction]]);
+    });
+  }
+
   add() {
     if (!this.workspace.editing) return;
     this.show('Agregar módulo', body => {

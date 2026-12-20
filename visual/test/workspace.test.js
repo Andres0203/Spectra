@@ -197,3 +197,40 @@ test('legacy top placeholders migrate to free cells without moving pinned neighb
   assert.ok(restored.moveDock(rta.id, 0, 0));
   assert.ok(restored.resizeDock(rta.id, 12, 4));
 });
+
+test('compaction has three directions, restores exact dock geometry after reload and leaves floats untouched', () => {
+  for (const columns of [12, 1]) {
+    for (const mode of ['vertical', 'horizontal', 'auto']) {
+      const workspace = new Workspace();
+      workspace.select('custom');
+      workspace.setMode('edit');
+      const left = workspace.add('rta');
+      const right = workspace.add('meter');
+      const floating = workspace.add('meter', { floating: true });
+      assert.ok(workspace.moveDock(left.id, columns === 12 ? 3 : 0, 8, columns));
+      assert.ok(workspace.moveDock(right.id, columns === 12 ? 9 : 0, 15, columns));
+      const before = workspace.layout(columns);
+      const snapshot = structuredClone(floating);
+      const changed = workspace.compact(columns, mode);
+      if (mode === 'horizontal' && columns === 1) {
+        assert.equal(changed, false);
+        continue;
+      }
+      assert.ok(changed);
+      const compacted = workspace.layout(columns);
+      for (const [id, box] of compacted) {
+        assert.equal(box.span, before.get(id).span);
+        assert.equal(box.rows, before.get(id).rows);
+        if (mode === 'vertical') assert.equal(box.column, before.get(id).column);
+        if (mode === 'horizontal') assert.equal(box.row, before.get(id).row);
+      }
+      assert.deepEqual(floating, snapshot);
+      const restored = new Workspace(recover(JSON.parse(JSON.stringify(workspace.data))));
+      assert.deepEqual(restored.layout(columns), compacted);
+      assert.ok(restored.undoCompaction());
+      assert.deepEqual(restored.layout(columns), before);
+      assert.deepEqual(restored.find(floating.id), snapshot);
+      assert.equal(restored.undoCompaction(), false);
+    }
+  }
+});
