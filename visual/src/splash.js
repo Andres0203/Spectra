@@ -8,14 +8,6 @@ const ease = value => {
 };
 const precision = value => value.toFixed(2);
 
-function sampleContour(path) {
-  const count = 72;
-  const length = path.getTotalLength();
-  const points = Array.from({ length: count }, (_, index) => path.getPointAtLength(length * index / count));
-  const anchor = points.reduce((best, point, index) => point.x < points[best].x ? index : best, 0);
-  return [...points.slice(anchor), ...points.slice(0, anchor)];
-}
-
 function wave(x, time) {
   const envelope = Math.exp(-(((x - 190) / 91) ** 2));
   return 50 + envelope * (8.6 * Math.sin(x * .105 - time * 7) + 4 * Math.sin(x * .19 + time * 11));
@@ -25,7 +17,7 @@ function transform(glyph, time, progress) {
   return glyph.contours.map((points, contour) => {
     const left = contour ? (glyph.left + glyph.right) / 2 - .2 : glyph.left;
     const right = contour ? left + .4 : glyph.right;
-    return points.map(({ x, y }, index) => {
+    return points.map(([x, y], index) => {
       const position = index / points.length * 2;
       const wx = left + ((position <= 1 ? position : 2 - position) * (right - left));
       const wy = wave(wx, time) + (contour ? .05 : position <= 1 ? -.72 : .72);
@@ -46,14 +38,10 @@ export function startSplash(splash) {
   const start = performance.now();
   artwork.style.opacity = '0';
   splash.hidden = false;
-  const shapes = glyphs.map(([left, right, outlines]) => {
+  const shapes = glyphs.map(([left, right, contours, letters]) => {
     const path = document.createElementNS(svgNS, 'path');
     artwork.insertBefore(path, dot);
-    const contours = outlines.map(outline => {
-      path.setAttribute('d', outline);
-      return sampleContour(path);
-    });
-    return { path, left, right, contours, letters: outlines.join('') };
+    return { path, left, right, contours, letters };
   });
   let frame;
   const finish = () => {

@@ -51,9 +51,10 @@ with sync_playwright() as p:
           return manifest.display === 'standalone' && responses.every(response => response.ok);
         }"""), 'LAB-A manifest or resources failed to load'
     page = context.new_page()
+    page.bring_to_front()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.add_init_script("""(() => {
+    page.add_init_script(r"""(() => {
       const state = window.launchCheck = {};
       const observer = new MutationObserver(() => {
         const splash = document.querySelector('#startup');
@@ -86,7 +87,7 @@ with sync_playwright() as p:
         result = page.evaluate('window.launchCheck')
         assert 1700 <= result['duration'] <= 2150, result.get('duration')
         assert result['wave'].startswith('M') and result['wave'].count('L') > 50
-        assert result.get('morphHeight', 0) > 16 and result.get('morph') != result['wave'], str(result.keys())
+        assert result.get('morphHeight', 0) > 16 and result.get('morph') != result['wave'], result.get('morphHeight')
         assert 'Q' in result.get('logo', '') and result['logo'] != result['morph']
 
     page.goto(url, wait_until='domcontentloaded')
@@ -465,6 +466,7 @@ with sync_playwright() as p:
     expect(reduced.locator('.module')).to_have_count(3)
     expect(reduced.locator('#startup')).to_have_count(0)
     reduced.close()
+    page.bring_to_front()
     # Make offline verification deterministic in engines that do not emulate offline mode.
     server.shutdown()
     server.server_close()
