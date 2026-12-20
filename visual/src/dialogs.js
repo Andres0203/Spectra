@@ -1,3 +1,4 @@
+import { octaveSmoothing } from './spectrum.js';
 import { cssGradient, paletteStops } from './gradient.js';
 import { defaultAppearance, metrics, registry } from './registry.js';
 import { presets } from './workspace.js';
@@ -208,13 +209,26 @@ export class Dialogs {
     if (module.type === 'rta') {
       body.append(field('Marcadores de feedback · Demo', checkbox(analysis.feedback, feedback => update({ feedback }))),
         field('Resolución futura', select(['2048', '4096', '8192', '16384'], analysis.resolution, resolution => update({ resolution }))),
-        field('Bandas futuras', select(['Continuo', '1/3', '1/6', '1/12', '1/24'], analysis.bands, bands => update({ bands }))),
-        field('Promedio futuro (frames)', numeric('number', analysis.averaging, averaging => update({ averaging }), { min: 1, max: 32 })),
+        field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))),
+        field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
+          interpolation => update({ interpolation }))),
+        field('Promediado temporal (frames)', numeric('number', analysis.averaging, averaging => update({ averaging }), { min: 1, max: 32 })),
         field('Retención de pico futura', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
-        element('p', 'muted', 'Estos ajustes se guardan para el DSP. Los marcadores visibles son sintéticos.'));
+        element('p', 'muted', 'Promedio de 1 frame: desactivado. El espectro original queda disponible para el detector futuro.'));
     }
     if (module.type === 'target') body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
       tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })));
+    if (module.type === 'spectrogram') {
+      const limit = (label, key, min, max) => field(label,
+        numeric('number', analysis[key], value => {
+          update({ [key]: value }); this.module(module.id, 'Analysis');
+        }, { min, max, step: 1 }));
+      body.append(limit('Piso (dBFS)', 'floor', -130, -10),
+        limit('Techo (dBFS)', 'ceiling', analysis.floor + 1, 0),
+        limit('Umbral de color (dBFS)', 'threshold', analysis.floor, analysis.ceiling),
+        field('Interpolación visual', select([['smooth', 'Suave'], ['nearest', 'Por banda']], analysis.interpolation,
+          interpolation => update({ interpolation }))));
+    }
     if ('seconds' in analysis) body.append(field('Historial (s)', select(['6', '12', '30', '60'], analysis.seconds, seconds => update({ seconds }))));
     if (module.type === 'waterfall') body.append(field('Representación', select(['Malla', 'Capas', 'Superficie'], analysis.style, style => update({ style }))));
     if ('metric' in analysis) {
@@ -269,8 +283,8 @@ export class Dialogs {
     if (!workspace.editing) body.append(element('p', 'muted', 'Activa Edit para cambiar la distribución.'));
     if (workspace.editing && module.floating) {
       this.actions(body, [
-        ['Traer al frente', layout(() => workspace.reorder(id))],
-        ['Enviar al fondo', layout(() => workspace.reorder(id, workspace.current.modules.find(item => item.floating)?.id))],
+        ['Traer al frente', layout(() => workspace.stack(id))],
+        ['Enviar al fondo', layout(() => workspace.stack(id, false))],
       ]);
     }
     if (workspace.editing && !module.floating) {

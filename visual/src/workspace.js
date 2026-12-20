@@ -35,9 +35,10 @@ const normalizeRect = rect => ({
 export function createInstance(type, options = {}) {
   return {
     id: id(), type, name: cleanName(options.name, registry[type].title),
-    floating: Boolean(options.floating), span: options.span ?? registry[type].span,
+    floating: Boolean(options.floating), z: 0, dockSlot: false, span: options.span ?? registry[type].span,
     rows: options.rows ?? registry[type].rows,
-    rect: { ...rectDefaults, x: options.anchor ?? rectDefaults.x },
+    rect: { ...rectDefaults, ...(type === 'meter' ? {} : { width: 465, height: 290 }),
+      x: options.anchor ?? rectDefaults.x },
     config: normalizeConfig(type, { analysis: { feedback: options.feedback, metric: options.metric } }, options.floating),
   };
 }
@@ -54,13 +55,14 @@ export const fresh = () => ({
 function safeModules(modules) {
   if (!Array.isArray(modules)) return null;
   const seen = new Set();
-  return modules.filter(module => module && knownType(module.type)).slice(0, 64).map(module => {
+  return modules.filter(module => module && knownType(module.type)).slice(0, 64).map((module, index) => {
     const { type } = module;
     const stableId = typeof module.id === 'string' && /^[\w-]{1,80}$/.test(module.id) && !seen.has(module.id)
       ? module.id : id();
     seen.add(stableId);
     return {
       id: stableId, type, name: cleanName(module.name, registry[type].title), floating: module.floating === true,
+      z: Math.round(number(module.z, index, 0, 64)), dockSlot: module.dockSlot === true,
       span: Math.round(number(module.span, registry[type].span, 1, 12)),
       rows: Math.round(number(module.rows, registry[type].rows, 2, 12)),
       rect: normalizeRect(module.rect), config: normalizeConfig(type, module.config, module.floating === true),
@@ -131,6 +133,7 @@ export class Workspace {
     if (!this.editing || !knownType(type) || this.current.modules.length >= 64) return null;
     const module = createInstance(type, options);
     this.current.modules.push(module);
+    if (module.floating) this.stack(module.id);
     return module;
   }
 
@@ -140,7 +143,11 @@ export class Workspace {
     const copy = this.add(source.type);
     if (!copy) return null;
     Object.assign(copy, { ...structuredClone(source), id: copy.id, name: cleanName(source.name + ' · copia', source.name) });
-    if (copy.floating) copy.rect.x = copy.rect.x > .85 ? copy.rect.x - .08 : copy.rect.x + .08;
+    if (copy.floating) {
+      copy.dockSlot = false;
+      copy.rect.x = copy.rect.x > .85 ? copy.rect.x - .08 : copy.rect.x + .08;
+      this.stack(copy.id);
+    }
     return copy;
   }
 
@@ -167,7 +174,25 @@ export class Workspace {
     const defaultOpacity = module.floating ? .82 : .65;
     module.floating = !module.floating;
     if (appearance.background === defaultOpacity) appearance.background = module.floating ? .82 : .65;
-    if (module.floating) this.reorder(id);
+    if (module.floating) {
+      module.dockSlot = true;
+      this.stack(id);
+    } else if (!module.dockSlot) {
+      // A window created as floating gains a dock slot after the existing grid.
+      this.reorder(id);
+    }
+  }
+
+  stack(id, front = true) {
+    const module = this.find(id);
+    if (!module?.floating) return false;
+    const ordered = this.current.modules.filter(item => item.floating).sort((a, b) => a.z - b.z);
+    if (module === (front ? ordered.at(-1) : ordered[0])) return false;
+    ordered.splice(ordered.indexOf(module), 1);
+    if (front) ordered.push(module);
+    else ordered.unshift(module);
+    ordered.forEach((item, index) => { item.z = index; });
+    return true;
   }
 
   reorder(id, before = null) {

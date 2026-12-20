@@ -119,3 +119,18 @@ test('provenance gates absolute levels even if demo or uncalibrated frames carry
   assert.equal(absoluteLevel({ status: 'real', ...reading }, 'LAeq', '10'), null);
   assert.equal(absoluteLevel({ status: 'real', ...reading }, 'LAeq', '60'), 85);
 });
+
+test('floating order is independent of dock order and survives recovery', () => {
+  const workspace = new Workspace();
+  const ids = workspace.current.modules.map(item => item.id);
+  const windows = workspace.current.modules.filter(item => item.floating);
+  assert.ok(workspace.stack(windows[0].id));
+  assert.deepEqual(workspace.current.modules.map(item => item.id), ids);
+  const restored = new Workspace(recover(JSON.parse(JSON.stringify(workspace.data))));
+  assert.ok(restored.find(windows[0].id).z > restored.find(windows[2].id).z);
+  restored.setMode('edit');
+  restored.float(ids[0]);
+  assert.equal(restored.find(ids[0]).dockSlot, true);
+  restored.float(ids[0]);
+  assert.deepEqual(restored.current.modules.map(item => item.id), ids);
+});

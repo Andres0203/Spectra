@@ -11,3 +11,8 @@ Jost y DM Mono se distribuyen bajo SIL Open Font License 1.1. Las licencias se i
 Ejecuta **Deploy Spectra to Pages** desde `main`, usando **Run workflow**. La ejecución toma LAB-A de `feature/lab-a-arch-web` y Visual de `feature/01-1-visual-workspace`, valida ambos y publica un solo artefacto. Para publicar cambios de cualquiera de las apps, usa esa misma ejecución. Usa siempre `publish-pages.yml`. El workflow anterior, `deploy-pages.yml`, queda retirado para que un despliegue de LAB-A no sustituya el sitio completo.
 
 El sitio conserva [LAB-A](https://andres0203.github.io/Spectra/) en la raíz y sirve [Visual](https://andres0203.github.io/Spectra/visual/) en su propio alcance PWA. `/Spectra/revision.json` identifica el commit de LAB-A. `/Spectra/visual/revision.json` identifica los commits de Visual, LAB-A y del workflow. El job final comprueba los archivos publicados por HTTPS contra el artefacto.
+
+
+En iPadOS, abre la app desde el icono de inicio para usar la vista independiente. La PWA respeta las áreas seguras y puede ocultar su propia cabecera en Live. iPadOS controla la barra de estado y el indicador de inicio. Si un acceso directo anterior conserva el icono en caché, vuelve a añadirlo desde Safari al probar el recurso actualizado.
+
+Los frames de espectro conservan magnitudes originales en dBFS y centros crecientes en Hz. `timeMs` usa el reloj monotónico de presentación. `historyStepMs` y `historyEndMs` describen las filas del historial y su extremo más reciente en ese mismo reloj. El suavizado en octavas y el promedio en potencia afectan únicamente la vista de RTA.

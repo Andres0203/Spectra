@@ -5,15 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080B12">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Spectra">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Spectra · Visual Workspace</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon-192.png">
-  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <header id="toolbar" class="toolbar">
-    <div class="wordmark" aria-label="Spectra"><span class="logo"></span>SPECTRA</div>
+    <div class="wordmark" aria-label="Spectra"><span class="logo" aria-hidden="true"></span>SPECTRA</div>
     <button id="workspace-picker" class="workspace-picker" aria-haspopup="dialog"><span id="workspace-name"></span> <span aria-hidden="true">⌄</span></button>
     <div class="toolbar-spacer"></div>
     <span id="signal" class="signal" role="status">Sin señal</span>
@@ -29,7 +31,7 @@
     <div id="floats" class="floats"></div>
     <div id="maximized" class="maximized" hidden></div>
     <div id="empty" class="empty" hidden>
-      <span class="logo"></span><p>Workspace vacío</p><button id="empty-add">Agregar módulo</button>
+      <span class="logo" aria-hidden="true"></span><p>Workspace vacío</p><button id="empty-add">Agregar módulo</button>
     </div>
   </main>
   <dialog id="dialog"></dialog>

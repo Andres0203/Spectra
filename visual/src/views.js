@@ -12,8 +12,8 @@ export class Views {
   frozen = new Map();
   timer = null;
 
-  constructor({ workspace, root, dock, floats, full, onMenu, onFrame, commit, notice }) {
-    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFrame, commit, notice });
+  constructor({ workspace, root, dock, floats, full, onMenu, onFrame, commit, persist }) {
+    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFrame, commit, persist });
     this.resize = new ResizeObserver(entries => {
       if (entries.some(entry => entry.target === root)) this.position();
       for (const entry of entries) {
@@ -42,7 +42,7 @@ export class Views {
 
   freeze(id) {
     if (this.frozen.has(id)) this.frozen.delete(id);
-    else this.frozen.set(id, this.frame);
+    else this.frozen.set(id, { frame: this.views.get(id)?.frame ?? this.frame, at: performance.now() });
     this.reconcile();
   }
 
@@ -51,7 +51,7 @@ export class Views {
     this.timer = setTimeout(() => {
       this.timer = null;
       this.paint();
-    }, 83);
+    }, this.provider !== noSignal ? 33 : 0);
   }
 
   invalidate() {
@@ -100,9 +100,17 @@ export class Views {
       view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
       card.append(graph, foot);
     }
+    const slot = element('div', 'dock-slot');
+    slot.setAttribute('aria-hidden', 'true');
+    view.slot = slot;
     const resize = button('', null, 'resize');
     resize.setAttribute('aria-label', 'Redimensionar ' + module.name);
     card.append(resize);
+    card.addEventListener('pointerdown', () => {
+      if (this.workspace.maximized || !this.workspace.stack(module.id)) return;
+      this.applyStack();
+      this.persist();
+    }, { capture: true });
     head.addEventListener('pointerdown', event => {
       if (!event.target.closest('button')) this.startDrag(event, module.id, 'move');
     });
@@ -120,6 +128,7 @@ export class Views {
       this.resize.unobserve(view.card);
       this.visibility.unobserve(view.card);
       view.card.remove();
+      view.slot.remove();
       this.views.delete(id);
       this.frozen.delete(id);
     }
@@ -127,15 +136,17 @@ export class Views {
     this.full.hidden = !max;
     this.dock.inert = this.floats.inert = Boolean(max);
     this.root.classList.toggle('editing', this.workspace.editing);
-    const indices = new Map();
+    const contents = new Map([[this.dock, []], [this.floats, []], [this.full, []]]);
     for (const module of modules) {
       const view = this.views.get(module.id) ?? this.create(module);
       this.views.set(module.id, view);
       const destination = module.id === max ? this.full : module.floating ? this.floats : this.dock;
-      const index = indices.get(destination) ?? 0;
-      const current = destination.children[index];
-      if (current !== view.card) destination.insertBefore(view.card, current ?? null);
-      indices.set(destination, index + 1);
+      contents.get(destination).push(view.card);
+      if ((module.floating && module.dockSlot) || (!module.floating && module.id === max)) {
+        view.slot.style.setProperty('--span', module.span);
+        view.slot.style.setProperty('--rows', module.rows);
+        contents.get(this.dock).push(view.slot);
+      }
       view.card.classList.toggle('is-max', module.id === max);
       view.card.classList.toggle('frozen', this.frozen.has(module.id));
       view.card.style.setProperty('--span', module.span);
@@ -144,14 +155,44 @@ export class Views {
       view.title.textContent = module.name;
       view.menu.setAttribute('aria-label', 'Menú de ' + module.name);
       view.menu.setAttribute('aria-haspopup', 'dialog');
-      view.sub.textContent = this.frozen.has(module.id) ? 'Freeze' : module.type === 'meter' ? module.config.analysis.metric :
-        module.type === 'rta' && module.config.analysis.feedback ? 'Feedback · solo Demo' : '';
+      const { analysis } = module.config;
+      const detail = {
+        meter: analysis.metric,
+        rta: (analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
+          (analysis.feedback ? ' · Feedback Demo' : ''),
+        spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS',
+      };
+      view.sub.textContent = this.frozen.has(module.id) ? 'Freeze' : detail[module.type] ?? '';
       view.dirty = true;
     }
+    for (const [container, children] of contents) {
+      children.forEach((child, index) => {
+        const current = container.children[index];
+        if (current !== child) container.insertBefore(child, current ?? null);
+      });
+      while (container.children.length > children.length) {
+        container.lastElementChild.remove();
+      }
+    }
+    this.applyStack();
     this.position();
     const style = getComputedStyle(document.documentElement);
     this.theme = Object.fromEntries(['grid', 'plot', 'muted'].map(key => [key, style.getPropertyValue('--' + key).trim()]));
     this.schedule();
+  }
+
+  applyStack() {
+    const windows = this.workspace.current.modules.filter(module => module.floating).sort((a, b) => a.z - b.z);
+    windows.forEach((module, index) => {
+      const card = this.views.get(module.id)?.card;
+      if (card) card.style.zIndex = this.workspace.maximized === module.id ? '' : String(index + 1);
+    });
+    for (const module of this.workspace.current.modules) {
+      if (!module.floating) {
+        const card = this.views.get(module.id)?.card;
+        if (card) card.style.zIndex = '';
+      }
+    }
   }
 
   position() {
@@ -171,7 +212,8 @@ export class Views {
 
   paint() {
     if (document.hidden) return;
-    const frame = sourceFrame(this.provider.sample(performance.now()));
+    const now = performance.now();
+    const frame = sourceFrame(this.provider.sample(now));
     if (frame.status !== this.frame.status) {
       this.frozen.clear();
       for (const view of this.views.values()) {
@@ -185,14 +227,15 @@ export class Views {
     for (const module of this.workspace.current.modules) {
       const view = this.views.get(module.id);
       if (!view?.visible || (max && module.id !== max)) continue;
-      const displayed = this.frozen.get(module.id) ?? frame;
-      if (!view.dirty && (displayed === view.frame ||
-        (module.type === 'spectrogram' && displayed.status === 'demo' && displayed.history === view.frame?.history))) continue;
+      const frozen = this.frozen.get(module.id);
+      const displayed = frozen?.frame ?? frame;
+      const scrolling = !frozen && module.type === 'spectrogram' && displayed.history?.length > 0;
+      if (!view.dirty && displayed === view.frame && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
       if (view.meter) this.paintMeter(view.meter, module, displayed);
       else {
-        drawChart(view.canvas, module, displayed, this.theme, view.cache);
+        drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
         view.note.textContent = displayed.status === 'demo' ? 'Demo' : '';
       }
     }
@@ -221,7 +264,8 @@ export class Views {
 
   startDrag(event, id, kind) {
     const module = this.workspace.find(id);
-    if (!this.workspace.editing || !module || this.workspace.maximized || event.button !== 0) return;
+    if (!this.workspace.editing || !module || this.workspace.maximized ||
+      !event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     const card = this.views.get(id).card;
@@ -270,7 +314,7 @@ export class Views {
       card.style.pointerEvents = '';
       card.style.transform = '';
       if (e.type === 'pointerup' && this.workspace.editing && (changes.moved || module.floating)) {
-        if (module.floating) { this.workspace.setBox(id, changes.box, area); this.workspace.reorder(id); }
+        if (module.floating) this.workspace.setBox(id, changes.box, area);
         else if (kind === 'size') this.workspace.resizeDock(id, changes.span, changes.rows);
         else if (changes.target) this.workspace.reorder(id, changes.target.dataset.module);
       }

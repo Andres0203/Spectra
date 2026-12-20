@@ -68,6 +68,16 @@ with sync_playwright() as p:
       return manifest.display === 'standalone' && manifest.scope === './' &&
         (await Promise.all(manifest.icons.map(icon => fetch(new URL(icon.src, url))))).every(response => response.ok);
     }""")
+    assert page.evaluate("""async () => {
+      const icon = document.querySelector('link[rel=apple-touch-icon]');
+      const url = new URL(icon.href);
+      const image = new Image();
+      image.src = url.href;
+      await image.decode();
+      const manifest = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
+      return url.pathname.startsWith('/Spectra/visual/') && image.width === 180 && image.height === 180 &&
+        manifest.display_override.includes('standalone') && getComputedStyle(document.querySelector('.wordmark .logo')).maskImage !== 'none';
+    }"""), 'Apple icon or the in-app mark did not load'
     card = page.locator('.dock .module[data-type=rta]').first
     card.get_by_role('button', name='Menú de RTA').click()
     page.get_by_role('button', name='Module', exact=True).click()
@@ -76,10 +86,75 @@ with sync_playwright() as p:
     other = page.locator('.dock .module[data-type=target] canvas')
     start = canvas.evaluate('(canvas) => canvas.toDataURL()')
     changing = other.evaluate('(canvas) => canvas.toDataURL()')
+    spectrogram = page.locator('.dock .module[data-type=spectrogram]')
+    heat = spectrogram.locator('canvas')
+    assert heat.evaluate('(canvas) => canvas.width >= canvas.clientWidth * 1.9'), 'Canvas must match the retina viewport'
+    initial_heat = heat.evaluate('(canvas) => canvas.toDataURL()')
     page.wait_for_timeout(260)
     assert start == canvas.evaluate('(canvas) => canvas.toDataURL()')
     assert changing != other.evaluate('(canvas) => canvas.toDataURL()')
+    assert initial_heat != heat.evaluate('(canvas) => canvas.toDataURL()'), 'The heat map must scroll while RTA is frozen'
+    spectrogram.locator('.module-menu').click()
+    page.get_by_role('button', name='Analysis', exact=True).click()
+    page.get_by_label('Historial (s)').select_option('12')
+    page.get_by_label('Interpolación visual').select_option('nearest')
+    expect(page.get_by_label('Historial (s)')).to_have_value('12')
+    page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
     page.locator('#mode').click()
+
+    # Drag two independently positioned windows over the same part of the docked RTA.
+    # Chromium supplies real touch events; WebKit exercises the same PointerEvent path with a mouse.
+    touch = context.new_cdp_session(page) if engine == 'chromium' else None
+    def move_window(window, origin_x, origin_y):
+        header = window.locator('.module-head').bounding_box()
+        start_x, start_y = header['x'] + 22, header['y'] + 20
+        end_x, end_y = origin_x + 22, origin_y + 20
+        if touch:
+            touch.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': start_x, 'y': start_y}]})
+            for i in range(1, 9):
+                touch.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [
+                    {'x': start_x + (end_x - start_x) * i / 8, 'y': start_y + (end_y - start_y) * i / 8}]})
+            touch.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        else:
+            page.mouse.move(start_x, start_y)
+            page.mouse.down()
+            page.mouse.move(end_x, end_y, steps=8)
+            page.mouse.up()
+
+    first, second = (page.locator('.floats .module[data-type=meter]').nth(i) for i in range(2))
+    first_id, second_id = (item.get_attribute('data-module') for item in (first, second))
+    rta_box = card.bounding_box()
+    x, y = rta_box['x'] + 64, rta_box['y'] + 126
+    move_window(first, x, y)
+    move_window(second, x + 58, y + 14)
+    def hit(px, py):
+        return page.evaluate('([x, y]) => document.elementFromPoint(x, y)?.closest("[data-module]")?.dataset.module', [px, py])
+
+    assert hit(x + 90, y + 39) == second_id, 'The second SPL window must cover both the RTA and the first window'
+    page.mouse.click(x + 15, y + 80)
+    assert hit(x + 90, y + 39) == first_id, 'Selecting a window must bring it in front without reordering the dock'
+    page.locator('#mode').click()
+    fixed = first.bounding_box()
+    move_window(first, x + 44, y + 36)
+    locked = first.bounding_box()
+    assert abs(fixed['x'] - locked['x']) < 1 and abs(fixed['y'] - locked['y']) < 1, 'Live must lock position'
+    page.locator('#mode').click()
+    handle = first.locator('.resize').bounding_box()
+    page.mouse.move(handle['x'] + 28, handle['y'] + 28)
+    page.mouse.down()
+    page.mouse.move(handle['x'] + 79, handle['y'] + 58, steps=8)
+    page.mouse.up()
+    assert first.bounding_box()['width'] > locked['width'] + 20, 'A floating window must resize independently'
+
+    target_before = page.locator('.dock .module[data-type=target]').bounding_box()
+    card.locator('.module-menu').click()
+    page.get_by_role('button', name='Module', exact=True).click()
+    page.get_by_role('button', name='Float', exact=True).click()
+    assert page.locator('.dock .module[data-type=target]').bounding_box() == target_before, 'Floating a docked card changed its neighbour'
+    page.locator('.floats .module[data-type=rta] .module-menu').click()
+    page.get_by_role('button', name='Module', exact=True).click()
+    page.get_by_role('button', name='Dock', exact=True).click()
+    assert page.locator('.dock .module[data-type=target]').bounding_box() == target_before, 'Docking changed the neighbouring slot'
     page.locator('#add').click()
     page.get_by_role('button', name='SPL Meter').click()
     expect(page.locator('.module')).to_have_count(7)

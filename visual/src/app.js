@@ -53,17 +53,21 @@ function render() {
   reveal();
 }
 
-function commit() {
+function persist() {
   if (!save(storage, workspace.data) && !storageWarning) {
     storageWarning = true;
     notify('El almacenamiento local no está disponible.');
   }
+}
+
+function commit() {
+  persist();
   render();
 }
 
 const views = new Views({
   workspace, root: get('workspace'), dock: get('dock'), floats: get('floats'), full: get('maximized'),
-  onMenu: id => dialogs.module(id), commit,
+  onMenu: id => dialogs.module(id), commit, persist,
   onFrame: frame => {
     if (currentStatus === frame.status) return;
     currentStatus = frame.status;

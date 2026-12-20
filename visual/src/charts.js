@@ -1,5 +1,7 @@
-import { clamp, canvasGradient, colorAt } from './gradient.js';
+import { clamp, canvasGradient } from './gradient.js';
 import { absoluteLevel, frameLabels } from './providers.js';
+import { displaySpectrum, traceSpectrum } from './spectrum.js';
+import { drawSpectrogram } from './spectrogram.js';
 
 const ticks = [20, 40, 80, 125, 250, 500, 1000, 2000, 4000, 8000, 16000, 20000];
 export const logPosition = hz => Math.log(hz / 20) / Math.log(1000);
@@ -93,55 +95,7 @@ function axes(ctx, box, theme, appearance, labels, y, frequency) {
   }
 }
 
-function heatmap(ctx, box, frame, appearance, seconds, cache) {
-  const history = frame.history;
-  if (!history?.length) return;
-  const rows = Math.min(Math.round(Number(seconds) * 6), history.length, 360);
-  const columns = history.at(-1).length;
-  const step = Math.max(1, (Math.min(history.length, Number(seconds) * 6) - 1) / Math.max(1, rows - 1));
-  const surface = cache.heat ??= document.createElement('canvas');
-  if (surface.width !== columns || surface.height !== rows) { surface.width = columns; surface.height = rows; }
-  const buffer = surface.getContext('2d');
-  const heatKey = JSON.stringify([appearance.stops, appearance.interpolation, appearance.direction, appearance.fill, rows]);
-  if (cache.heatHistory === history && cache.heatKey === heatKey) {
-    ctx.drawImage(surface, box.x, box.y, box.w, box.h);
-    return;
-  }
-  if (!cache.image || cache.image.height !== rows || cache.image.width !== columns) cache.image = buffer.createImageData(columns, rows);
-  const image = cache.image;
-  const signature = JSON.stringify(appearance.stops) + appearance.interpolation + appearance.direction;
-  if (signature !== cache.colorsKey) {
-    cache.colorsKey = signature;
-    cache.colors = Array.from({ length: 128 }, (_, i) => {
-      const hex = colorAt(appearance.stops, appearance.direction === 'solid' ? 0 : i / 127, appearance.interpolation);
-      return [1, 3, 5].map(n => parseInt(hex.slice(n, n + 2), 16));
-    });
-  }
-  const data = image.data;
-  const orientation = appearance.direction;
-  for (let y = 0; y < rows; y++) {
-    const row = history[Math.max(0, history.length - 1 - Math.round(y * step))];
-    for (let x = 0; x < columns; x++) {
-      const intensity = clamp((row[x] + 72) / 68, 0, 1);
-      const location = orientation === 'vertical' ? y / rows : orientation === 'diagonal' ? (x / columns + y / rows) / 2 : x / columns;
-      const index = Math.round(clamp(intensity * .86 + location * .14, 0, 1) * 127);
-      const color = cache.colors[index];
-      const gain = intensity ** 1.65 * Math.min(1, .7 + appearance.fill);
-      const offset = (y * columns + x) * 4;
-      data[offset] = 4 + color[0] * gain;
-      data[offset + 1] = 7 + color[1] * gain;
-      data[offset + 2] = 13 + color[2] * gain;
-      data[offset + 3] = 255;
-    }
-  }
-  buffer.putImageData(image, 0, 0);
-  cache.heatHistory = history;
-  cache.heatKey = heatKey;
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(surface, box.x, box.y, box.w, box.h);
-}
-
-export function drawChart(canvas, module, frame, theme, cache) {
+export function drawChart(canvas, module, frame, theme, cache, now) {
   const prepared = prepare(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
@@ -161,7 +115,7 @@ export function drawChart(canvas, module, frame, theme, cache) {
   ctx.fillStyle = theme.plot;
   ctx.fillRect(x, y, w, h);
 
-  if (drawable && spectrogram) heatmap(ctx, box, frame, appearance, analysis.seconds, cache);
+  if (drawable && spectrogram) drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now);
   const values = spectrogram ? [0, .25, .5, .75, 1] : target ? [-12, -6, 0, 6, 12] :
     spl ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
       [-90, -75, -60, -45, -30, -15, 0];
@@ -220,13 +174,20 @@ export function drawChart(canvas, module, frame, theme, cache) {
       ctx.stroke();
     }
   } else if (module.type === 'rta' && frame.spectrum?.length) {
-    polyline(ctx, frame.spectrum, plotX, plotY);
+    const trace = displaySpectrum(frame, analysis, cache.rta ??= {});
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    traceSpectrum(ctx, trace, plotX, plotY, analysis.interpolation === 'curve');
     ctx.stroke();
-    ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); ctx.closePath();
-    ctx.globalAlpha = appearance.fill * .62;
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    if (trace.every(Number.isFinite)) {
+      ctx.lineTo(plotX(trace.length - 1), y + h);
+      ctx.lineTo(plotX(0), y + h);
+      ctx.closePath();
+      ctx.globalAlpha = appearance.fill * .62;
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
     if (analysis.feedback && frame.status === 'demo') markers(ctx, frame.feedback ?? [], box, plotY, appearance.markers);
   }
   ctx.restore();
