@@ -9,9 +9,16 @@ export const metrics = {
   LAeq: { weighting: 'A', integration: true },
   LCeq: { weighting: 'C', integration: true },
   LZeq: { weighting: 'Z', integration: true },
-  LAF: { weighting: 'A', time: 'Fast · 125 ms' },
-  LAS: { weighting: 'A', time: 'Slow · 1 s' },
-  LCpeak: { weighting: 'C', time: 'Pico' },
+  LAF: { weighting: 'A', time: 'Fast · 125 ms', reading: 'fast' },
+  LAS: { weighting: 'A', time: 'Slow · 1 s', reading: 'slow' },
+  LCF: { weighting: 'C', time: 'Fast · 125 ms', reading: 'fast' },
+  LCS: { weighting: 'C', time: 'Slow · 1 s', reading: 'slow' },
+  LZF: { weighting: 'Z', time: 'Fast · 125 ms', reading: 'fast' },
+  LZS: { weighting: 'Z', time: 'Slow · 1 s', reading: 'slow' },
+  LAFmax: { weighting: 'A', time: 'Máximo Fast · sesión', reading: 'maxFast' },
+  LCFmax: { weighting: 'C', time: 'Máximo Fast · sesión', reading: 'maxFast' },
+  LCpeak: { weighting: 'C', time: 'Pico', reading: 'peak' },
+  LZpeak: { weighting: 'Z', time: 'Pico', reading: 'peak' },
 };
 
 export const registry = {

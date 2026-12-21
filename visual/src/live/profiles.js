@@ -87,6 +87,14 @@ export function appleGeneralCalibration(inputs, source) {
   return internal && finiteIn(offset, -100, 200) ? { status: 'estimated', offset, provenance: 'apple-general' } : null;
 }
 
+// Spectra adds the offset to dBFS RMS (a full-scale sine reads −3.01 dBFS).
+// Other tools may report sensitivity as dBFS at a reference SPL (negative sign).
+export function offsetConvention(offset) {
+  if (!Number.isFinite(offset)) return 'dB SPL = dBFS RMS + offset. Un seno a plena escala mide −3,01 dBFS RMS.';
+  const text = 'dB SPL = dBFS RMS + offset · 0 dBFS RMS ≙ ' + offset.toFixed(1) + ' dB SPL.';
+  return offset < 40 ? text + ' Un offset tan bajo implica una sensibilidad inverosímil: comprueba si el valor de origen usa el signo opuesto.' : text;
+}
+
 export function calibrationFor(profile, source) {
   if (!profile || !sameProfileRoute(profile, source) || profile.offset === null) return { status: 'unavailable' };
   if (!profile.checked || !source.knownUnprocessed) return { status: 'estimated', offset: profile.offset };

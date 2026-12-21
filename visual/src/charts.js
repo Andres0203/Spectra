@@ -7,6 +7,13 @@ import { displaySpectrum, traceSpectrum } from './spectrum.js';
 import { drawSpectrogram } from './spectrogram.js';
 
 const ticks = [20, 40, 80, 125, 250, 500, 1000, 2000, 4000, 8000, 16000, 20000];
+// Ticks follow the shifted range, so labels always state the real level.
+export function levelTicks(lower, upper, step = 15) {
+  const ticks = [];
+  for (let value = Math.ceil(lower / step) * step; value <= upper + 1e-9; value += step) ticks.push(value);
+  return ticks;
+}
+
 export const logPosition = hz => Math.log(hz / 20) / Math.log(1000);
 export const frequencyLabel = hz => hz < 1000 ? String(Math.round(hz)) : (hz / 1000).toPrecision(hz % 1000 ? 3 : 2).replace(/\.0$/, '') + 'k';
 
@@ -163,7 +170,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     const values = horizontal ? [20, 63, 250, 1000, 4000, 16000] :
       spectrogram ? [0, .25, .5, .75, 1] :
           diagnostic || spl || analysis.minimum !== undefined ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
-            [-90, -75, -60, -45, -30, -15, 0];
+            levelTicks(lower, upper);
     const axis = horizontal ? value => y + (1 - logPosition(value)) * h :
       spectrogram ? value => y + value * h : plotY;
     axes(ctx, box, theme, appearance, values.map(value => ({ value, text: horizontal ? frequencyLabel(value) :

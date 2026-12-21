@@ -1,3 +1,4 @@
+import { metrics } from './registry.js';
 export const frequencies = Array.from({ length: 512 }, (_, i) => 20 * 1000 ** (i / 511));
 export const frameLabels = { none: 'Sin señal', demo: 'Demo · datos sintéticos', real: 'Captura real', invalid: 'Señal inválida' };
 const empty = Object.freeze({ status: 'none', id: 0 });
@@ -78,12 +79,12 @@ export function createDemoProvider() {
 // The engine reports relative energy even without a matching input profile.
 export function meterReading(frame, metric, integration) {
   if (frame.status !== 'real') return null;
-  const result = frame.meters?.[metric[1]];
+  const definition = metrics[metric];
+  const result = definition && frame.meters?.[definition.weighting];
   if (!result) return null;
-  const rolling = metric.endsWith('eq') && integration !== 'session'
+  const rolling = definition.integration && integration !== 'session'
     ? result.rolling.find(item => Math.abs(item.seconds - Number(integration)) < .005) : null;
-  const value = metric.endsWith('eq') ? (integration === 'session' ? result.leq : rolling?.level) :
-    metric === 'LAF' ? result.fast : metric === 'LAS' ? result.slow : result.peak;
+  const value = definition.integration ? (integration === 'session' ? result.leq : rolling?.level) : result[definition.reading];
   if (!Number.isFinite(value)) return null;
   const warming = Boolean(rolling && !rolling.ready);
   const { status, offset, lower, upper, metric: verifiedMetric } = frame.calibration ?? {};

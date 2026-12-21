@@ -6,6 +6,7 @@ import { calibrationFor, inputProfile, sourceIdentity } from '../src/live/profil
 import { graphReference, levelHistory, targetTraces } from '../src/graph-data.js';
 import { createInstance } from '../src/workspace.js';
 import { meterReading } from '../src/providers.js';
+import { metrics } from '../src/registry.js';
 
 const fs = 48000;
 const tone = (start, length, amplitude = .25) => Float32Array.from({ length },
@@ -157,7 +158,7 @@ test('manual offset applies to each weighted raw metric and to retained history'
   const { frame } = new LiveAnalysis({ fs, source: chain }).push(tone(0, fs), 0);
   const uncalibrated = { ...frame, status: 'real', calibration: { status: 'unavailable' } };
   const manual = { ...uncalibrated, calibration: calibrationFor(profile, chain) };
-  for (const metric of ['LAeq', 'LCeq', 'LZeq', 'LAF', 'LAS', 'LCpeak']) {
+  for (const metric of Object.keys(metrics)) {
     const raw = meterReading(uncalibrated, metric, '1');
     const reading = meterReading(manual, metric, '1');
     assert.equal(raw.unit, 'dBFS');

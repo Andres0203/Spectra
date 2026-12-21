@@ -2,7 +2,7 @@ import { parseCurve } from '../dsp/spectra-calibration.mjs';
 import { button, checkbox, decimalWheel, element, field, numeric, select } from '../ui.js';
 import { metrics } from '../registry.js';
 import { parseCalibrationFile } from './calibration-file.js';
-import { inputProfile, sameProfileRoute } from './profiles.js';
+import { inputProfile, offsetConvention, sameProfileRoute } from './profiles.js';
 
 const levelText = db => Number.isFinite(db) ? db.toFixed(1) + ' dBFS' : 'sin energía';
 const powerText = value => levelText(10 * Math.log10(value));
@@ -182,11 +182,13 @@ export class LivePanels {
   appleGeneral() {
     const { live, dialogs } = this;
     dialogs.show('Apple General', body => {
-      const offset = decimalWheel('Offset provisional (dB)', live.inputs.appleGeneralOffset, { min: -100, max: 200 });
+      const convention = element('p', 'muted', offsetConvention(live.inputs.appleGeneralOffset));
+      const offset = decimalWheel('Offset provisional (dB)', live.inputs.appleGeneralOffset, { min: -100, max: 200,
+        onChange: value => { convention.textContent = offsetConvention(value); } });
       const feedback = element('p', 'muted');
       feedback.setAttribute('role', 'status');
       body.append(element('p', 'muted', 'Perfil de respaldo para micrófonos internos de iPhone e iPad identificables. El valor inicial de +126 dB es provisional; falta caracterizar la variación entre dispositivos y el rango.'),
-        field('Offset provisional (dB)', offset.node),
+        field('Offset provisional (dB)', offset.node), convention,
         element('p', 'muted', 'Solo se activa por confirmación en cada captura sin perfil individual coincidente. No aplica corrección frecuencial ni se utiliza con interfaces externas. Siempre muestra SPL estimado.'), feedback);
       dialogs.actions(body, [
         ['Volver', () => dialogs.calibration()],
@@ -214,12 +216,14 @@ export class LivePanels {
     const prior = live.profile && sameProfileRoute(live.profile, source) ? live.profile : null;
     dialogs.show('Perfil y offset SPL', body => {
       const name = textInput(prior?.name ?? (live.inputs.deviceId ? 'Entrada seleccionada' : 'Micrófono interno'));
-      const offset = decimalWheel('Offset (dB)', prior?.offset, { min: -100, max: 200 });
+      const offsetNote = element('p', 'muted', offsetConvention(prior?.offset));
+      const offset = decimalWheel('Offset (dB)', prior?.offset, { min: -100, max: 200,
+        onChange: value => { offsetNote.textContent = offsetConvention(value); } });
       offset.input.id = 'live-offset';
       const offsetField = element('div', 'field');
       const offsetLabel = element('label', '', 'Offset (dB)');
       offsetLabel.htmlFor = offset.input.id;
-      offsetField.append(offsetLabel, offset.node);
+      offsetField.append(offsetLabel, offset.node, offsetNote);
       let measurement = prior?.measurement ?? null;
       let measuredOffset = null;
       const reference = numeric('number', measurement?.referenceDb ?? dialogs.workspace.data.calibrationDraft.reference, () => {}, { min: 50, max: 140, step: .1 });
@@ -309,6 +313,7 @@ export class LivePanels {
         try {
           measurement = await live.measure(reference.valueAsNumber, { weighting: weighting.value, mode: referenceMode.value });
           offset.set(measurement.offset);
+          offsetNote.textContent = offsetConvention(measurement.offset);
           measuredOffset = offset.value;
           evidence.value = lower.value = upper.value = '';
           feedback.textContent = 'Offset estimado con ponderación ' + measurement.weighting +

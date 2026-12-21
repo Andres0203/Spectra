@@ -9,6 +9,7 @@ import { button, checkbox, decimalWheel, element, field, icon, numeric, select }
 
 import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { LivePanels } from './live/panels.js';
+import { offsetConvention } from './live/profiles.js';
 
 export class Dialogs {
   constructor({ dialog, workspace, views, commit, render, notify, live, startTest }) {
@@ -342,7 +343,7 @@ export class Dialogs {
     if (kind) {
       body.append(field('Sensibilidad visual (dB)', decimalWheel('Sensibilidad visual (dB)', analysis.visualSensitivity, {
         min: -30, max: 60, increment: 1, digits: 0, onChange: visualSensitivity => { update({ visualSensitivity }); this.module(module.id, 'Analysis'); },
-      }).node));
+      }).node), element('p', 'muted', 'Desplaza solo la escala del gráfico. No modifica el PCM, la ganancia de captura, los niveles espectrales en dBFS ni el SPL; las etiquetas del eje conservan el nivel real.'));
     }
     if (module.type === 'diagnostics') {
       body.append(field('Escala vertical', select([['auto', 'Automática'], ['manual', 'Manual']], analysis.rangeMode, rangeMode => {
@@ -470,7 +471,8 @@ export class Dialogs {
       body.append(element('p', '', status === 'valid' ? 'Perfil con verificación física registrada' :
         status === 'estimated' ? 'SPL estimado' : 'Sin calibración SPL'),
         element('p', 'muted', Number.isFinite(offset) ? 'Offset guardado: ' +
-          (offset > 0 ? '+' : '') + offset.toFixed(1) + ' dB' : 'Introduce el offset manual en Perfil y offset.'));
+          (offset > 0 ? '+' : '') + offset.toFixed(1) + ' dB' : 'Introduce el offset manual en Perfil y offset.'),
+        element('p', 'muted', offsetConvention(offset)));
       let reference = stored.reference;
       if (edit) body.append(field('Referencia del borrador (dB SPL)', numeric('number', reference, value => {
         reference = value;
