@@ -5,10 +5,20 @@ import { dirname, join, resolve } from 'node:path';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 const destination = resolve(process.argv[2] ?? join(source, '../dist/Spectra/visual'));
-const files = ['index.html', 'manifest.webmanifest', 'style.css'];
-for (const directory of ['src', 'assets']) {
-  for (const name of (await readdir(join(source, directory))).sort()) files.push(directory + '/' + name);
+
+async function listFiles(directory) {
+  const entries = await readdir(join(source, directory), { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const path = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) files.push(...await listFiles(path));
+    else if (entry.isFile()) files.push(path);
+    else throw new Error(`Unexpected file type in the Visual build: ${path}`);
+  }
+  return files.sort();
 }
+
+const files = ['index.html', 'manifest.webmanifest', 'style.css', ...await listFiles('src'), ...await listFiles('assets')];
 const worker = await readFile(join(source, 'tools/sw.template.js'), 'utf8');
 const version = createHash('sha256').update(worker);
 for (const path of files) {
