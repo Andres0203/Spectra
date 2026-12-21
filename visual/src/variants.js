@@ -1,16 +1,10 @@
-import { bandMean, frequencyBands } from './catalog.js';
 import { clamp, colorAt } from './gradient.js';
-import { bandKey } from './live/bands.js';
+import { bandAt } from './spectral-display.js';
 import { averagedHistory, smoothLevels } from './spectrum.js';
 import { demoMeterLevel } from './providers.js';
 
-export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance) {
-  const fraction = analysis.bandWidth;
-  const live = frame.status === 'real';
-  const data = frame.bandTraces?.[bandKey(fraction, analysis.averageSeconds)];
-  if (live && !data) return () => NaN;
-  const bands = live ? frame.bandGrids[fraction] : frequencyBands(frame.frequencies, Number(fraction));
-  const levels = data?.levels ?? bands.map(band => bandMean(trace, band.start, band.end));
+export function drawBands(ctx, box, { bands, levels, peaks }, analysis, plotY, logPosition, appearance) {
+  if (!levels || !bands) return () => NaN;
   const x = hz => box.x + logPosition(hz) * box.w;
   const bottom = box.y + box.h;
   let previous = null;
@@ -40,24 +34,31 @@ export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, 
       for (let mark = left + 1; mark < right; mark += 4) ctx.fillRect(mark, bottom - 3, 1, 3);
       ctx.globalAlpha = 1;
     }
-    const peak = data?.peaks[i];
+    const peak = peaks?.[i];
     if (analysis.peakHold && Number.isFinite(peak)) ctx.fillRect(left, plotY(peak), Math.max(1, right - left - 1), 1);
   }
-  return hz => levels[bands.findIndex(band => hz >= band.low && hz < band.high)];
+  return hz => levels[bandAt(bands, hz)];
 }
 
-export function drawDensity(ctx, box, frame, appearance, analysis, cache, lower = -90, upper = 0) {
+export function drawDensity(ctx, box, frame, series, appearance, analysis, cache, lower = -90, upper = 0) {
   const columns = 96, rows = 58;
-  const samples = Math.min(frame.history?.length ?? 0, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
+  const samples = Math.min(series.history?.length ?? 0, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
   if (!samples) return;
   const signature = JSON.stringify([analysis.seconds, lower, upper, appearance.stops, appearance.direction, appearance.interpolation, appearance.fill]);
-  if (cache.densitySignature !== signature || cache.densityHistory !== frame.history) {
+  if (cache.densitySignature !== signature || cache.densityHistory !== series.history) {
     const counts = new Uint16Array(columns * rows);
     const stride = Math.max(1, Math.ceil(samples / 90));
+    const indices = Int32Array.from({ length: columns }, (_, column) => {
+      const hz = 20 * 1000 ** ((column + .5) / columns);
+      if (series.bands) return bandAt(series.bands, hz);
+      const end = series.frequencies.at(-1);
+      return hz > end ? -1 : Math.round(Math.log(hz / 20) / Math.log(end / 20) * (series.frequencies.length - 1));
+    });
     for (let offset = 1; offset <= samples; offset += stride) {
-      const trace = frame.history.at(-offset);
+      const trace = series.history.at(-offset);
+      if (!trace) continue;
       for (let column = 0; column < columns; column++) {
-        const db = trace[Math.round(column / (columns - 1) * (trace.length - 1))];
+        const db = trace[indices[column]];
         if (!Number.isFinite(db) || db < lower) continue;
         const row = Math.round(clamp((upper - db) / (upper - lower), 0, 1) * (rows - 1));
         counts[row * columns + column]++;
@@ -80,7 +81,7 @@ export function drawDensity(ctx, box, frame, appearance, analysis, cache, lower 
     });
     context.putImageData(image, 0, 0);
     cache.densitySignature = signature;
-    cache.densityHistory = frame.history;
+    cache.densityHistory = series.history;
   }
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(cache.density, box.x, box.y, box.w, box.h);
@@ -98,7 +99,8 @@ export function diagnosticTrace(frame, analysis, cache) {
   }
   const smooth = row => {
     if (!cache.rows.has(row)) {
-      const source = frame.psd ? Float32Array.from(row, value => value > -115 ? value : NaN) : row;
+      const source = frame.psd ? Float32Array.from(row, (value, i) =>
+        value > (frame.qualificationFloor?.(i) ?? -115) ? value : NaN) : row;
       const smoothed = smoothLevels(source, frame.frequencies, analysis.smoothing, cache.frequencyAverage);
       cache.rows.set(row, frame.psd && smoothed !== source
         ? Float32Array.from(smoothed, (value, i) => Number.isFinite(source[i]) ? value : NaN) : smoothed);
@@ -144,18 +146,18 @@ export function diagnosticTrace(frame, analysis, cache) {
 
 const balanceGroups = [[20, 250, 'Graves'], [250, 2500, 'Medios'], [2500, 20000, 'Agudos']];
 
-export function balanceLevels(frequencies, spectrum) {
+export function balanceLevels(frequencies, spectrum, bands) {
   return balanceGroups.map(([low, high]) => {
     let power = 0, bandwidth = 0;
     for (const [i, hz] of frequencies.entries()) {
       if (!Number.isFinite(spectrum[i])) continue;
-      const left = i ? Math.sqrt(frequencies[i - 1] * hz) : hz;
-      const right = i + 1 < frequencies.length ? Math.sqrt(hz * frequencies[i + 1]) : hz;
+      const left = bands?.[i].low ?? (i ? Math.sqrt(frequencies[i - 1] * hz) : hz);
+      const right = bands?.[i].high ?? (i + 1 < frequencies.length ? Math.sqrt(hz * frequencies[i + 1]) : hz);
       const width = Math.max(0, Math.min(right, high) - Math.max(left, low));
-      power += width * 10 ** (spectrum[i] / 10);
+      power += (bands ? width / (right - left) : width) * 10 ** (spectrum[i] / 10);
       bandwidth += width;
     }
-    return bandwidth > 0 ? 10 * Math.log10(power / bandwidth) : NaN;
+    return bandwidth > 0 ? 10 * Math.log10(bands ? power : power / bandwidth) : NaN;
   });
 }
 
@@ -172,7 +174,7 @@ export function diagnosticRange(mode, values, manual) {
   return { range, note: outside.length ? 'Fuera de escala · ' + outside.join(' · ') : '' };
 }
 
-export function drawBalance(ctx, box, levels, appearance, theme, lower, upper, live) {
+export function drawBalance(ctx, box, levels, appearance, theme, lower, upper, unit) {
   ctx.font = '11px "DM Mono", monospace';
   ctx.textAlign = 'center';
   for (const [index, db] of levels.entries()) {
@@ -188,7 +190,7 @@ export function drawBalance(ctx, box, levels, appearance, theme, lower, upper, l
     ctx.fillRect(left, box.y + box.h - height - 16, width * .54, Math.min(appearance.line, height));
     ctx.fillStyle = theme.muted;
     ctx.fillText(balanceGroups[index][2], left + width * .27, box.y + box.h - 3, width - 4);
-    ctx.fillText(db.toFixed(1) + (live ? ' dBFS/Hz' : ' dB'), left + width * .27, box.y + box.h - height - 20, width - 4);
+    ctx.fillText(db.toFixed(1) + ' ' + unit, left + width * .27, box.y + box.h - height - 20, width - 4);
   }
 }
 

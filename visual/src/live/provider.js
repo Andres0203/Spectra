@@ -1,4 +1,5 @@
-import { bandKey, bandMode } from './bands.js';
+import { referenceKey, representation, spectralSeries } from '../spectral-display.js';
+import { bandKey } from './bands.js';
 import { fftSizes } from './analysis.js';
 import { Capture, devices } from '../capture/capture.js';
 import { noSignal } from '../providers.js';
@@ -17,6 +18,7 @@ export class LiveProvider {
     this.epoch = 0;
     this.bandHistory = {};
     this.history = [];
+    this.narrowHistory = [];
     this.feedbackHistory = [];
     this.meterHistory = [];
     this.historySlot = null;
@@ -34,6 +36,7 @@ export class LiveProvider {
     this.epoch++;
     this.bandHistory = {};
     this.history = [];
+    this.narrowHistory = [];
     this.feedbackHistory = [];
     this.meterHistory = [];
     this.historySlot = null;
@@ -45,11 +48,11 @@ export class LiveProvider {
     const requests = new Map();
     const archives = new Set();
     for (const module of modules) {
-      const { mode, bandWidth, averageSeconds } = module.config.analysis;
-      if (!bandMode(mode) || !['rta', 'spectrogram'].includes(module.type)) continue;
+      const { bandWidth, averageSeconds } = module.config.analysis;
+      if (representation(module.type, module.config.analysis) !== 'bands') continue;
       const key = bandKey(bandWidth, averageSeconds);
       requests.set(key, { fraction: bandWidth, seconds: averageSeconds });
-      if (module.type === 'spectrogram') archives.add(key);
+      if (module.type !== 'rta' && module.type !== 'target') archives.add(key);
     }
     const next = [...requests.values()];
     if (JSON.stringify(next) !== JSON.stringify(this.bandRequests)) {
@@ -176,10 +179,17 @@ export class LiveProvider {
     this.applyProfile(profile);
   }
 
-  spectralReference() {
-    if (this.frame.status !== 'real' || !this.frame.history?.length) return false;
-    this.frame = { ...this.frame, spectralReference: this.frame.history.at(-1) };
-    this.run.spectralReference = this.frame.spectralReference;
+  spectralReference(analysis) {
+    if (this.frame.status !== 'real') return false;
+    const spectrum = spectralSeries(this.frame, 'spectrogram', analysis, {});
+    const row = spectrum.history?.at(-1);
+    if (!row?.some(Number.isFinite)) return false;
+    const key = referenceKey(analysis);
+    const references = new Map(this.run.spectralReferences);
+    references.set(key, row);
+    if (references.size > 24) references.delete(references.keys().next().value);
+    this.run.spectralReferences = references;
+    this.frame = { ...this.frame, spectralReferences: references };
     this.changed();
     return true;
   }
@@ -265,6 +275,7 @@ export class LiveProvider {
     this.run = null;
     this.bandHistory = {};
     this.history = [];
+    this.narrowHistory = [];
     this.feedbackHistory = [];
     this.meterHistory = [];
     this.historySlot = null;
@@ -292,10 +303,11 @@ export class LiveProvider {
           this.epoch++;
           this.bandHistory = {};
           this.history = [];
+          this.narrowHistory = [];
           this.feedbackHistory = [];
           this.meterHistory = [];
           this.historySlot = null;
-          run.spectralReference = null;
+          run.spectralReferences = null;
           this.frame = noSignal.sample();
           this.rejectPending('Cambió la configuración espectral.');
         }
@@ -316,6 +328,7 @@ export class LiveProvider {
           const missing = this.historySlot === null ? 0 : Math.max(0, slot - this.historySlot - 1);
           const blanks = Array(Math.min(missing, capacity - 1)).fill(run.blank);
           this.history = [...this.history, ...blanks, row].slice(-capacity);
+          this.narrowHistory = [...this.narrowHistory, ...blanks, values.spectrum].slice(-capacity);
           this.feedbackHistory = [...this.feedbackHistory, ...blanks.map(() => null), values.feedback].slice(-capacity);
           const meterSlot = Math.floor(timeMs / 250);
           if (this.meterHistory.at(-1)?.slot !== meterSlot) {
@@ -329,10 +342,10 @@ export class LiveProvider {
           this.historyEnd = this.lastFrame;
         }
         this.frame = { ...values, status: 'real', id: ++this.id, epoch: this.epoch, timeMs,
-          historyEndMs: this.historyEnd, historyIndex: this.historySlot, history: this.history, historyStepMs: run.historyStep,
+          historyEndMs: this.historyEnd, historyIndex: this.historySlot, history: this.history, narrowHistory: this.narrowHistory, historyStepMs: run.historyStep,
           digital: run.source.digital, bandHistory: this.bandHistory, bandGrids: run.bandGrids, psd: row,
           feedbackHistory: this.feedbackHistory, meterHistory: this.meterHistory,
-          spectralReference: run.spectralReference,
+          spectralReferences: run.spectralReferences,
           fftSize: run.fftSize, fftHz: run.sampleRate / run.fftSize, frequencies: run.frequencies, calibration: run.calibration,
         };
         break;

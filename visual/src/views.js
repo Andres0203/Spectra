@@ -1,4 +1,4 @@
-import { bandMode } from './live/bands.js';
+import { displayShift, representation, spectrumUnit } from './spectral-display.js';
 import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
 import { graphReference } from './graph-data.js';
@@ -109,7 +109,7 @@ export class Views {
           range.addEventListener('input', () => {
             const current = this.workspace.find(module.id);
             const next = { ...current.config.analysis };
-            const value = Number(range.value);
+            const value = Number(range.value) - displayShift(module.type, next, view.frame ?? this.frame);
             if (key === 'floor') {
               const floor = Math.min(next.ceiling - 1, value);
               if (next.threshold === next.floor) next.threshold = floor;
@@ -122,7 +122,8 @@ export class Views {
           });
           const dragTo = event => {
             const { top, height } = range.getBoundingClientRect();
-            range.value = String(Math.round(-120 * clamp((event.clientY - top) / height, 0, 1)));
+            const fraction = clamp((event.clientY - top) / height, 0, 1);
+            range.value = String(Math.round(Number(range.max) + (range.min - range.max) * fraction));
             range.dispatchEvent(new Event('input'));
           };
           range.addEventListener('pointerdown', event => {
@@ -217,11 +218,10 @@ export class Views {
       const { analysis } = module.config;
       const detail = {
         meter: analysis.metric,
-        rta: (bandMode(analysis.mode) ? 'Potencia integrada' :
+        rta: (representation(module.type, analysis) === 'bands' ? 'Potencia integrada' :
           analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
           (analysis.feedback ? ' · Feedback' : ''),
-        spectrogram: analysis.seconds + ' s' + (['difference', 'feedback'].includes(analysis.mode) ? '' :
-          ' · ' + analysis.floor + ' a ' + analysis.ceiling + (analysis.mode === 'bands' ? ' dBFS/banda' : ' dBFS/Hz')),
+        spectrogram: analysis.seconds + ' s',
       };
       view.sub.textContent = detail[module.type] ?? '';
       view.state.textContent = this.frozen.has(module.id) ? 'Freeze' : '';
@@ -294,13 +294,17 @@ export class Views {
     for (const key of ['left', 'top', 'width', 'height']) card.style[key] = box[key] === null ? '' : box[key] + 'px';
   }
 
-  syncSpectrogramLimits(view, analysis) {
+  syncSpectrogramLimits(view, analysis, frame = view.frame ?? this.frame) {
     if (!view.limits) return;
     view.limits.node.hidden = ['difference', 'feedback'].includes(analysis.mode);
+    const shift = displayShift('spectrogram', analysis, frame);
+    const unit = spectrumUnit(representation('spectrogram', analysis));
     for (const key of ['floor', 'ceiling']) {
       const slider = view.limits[key];
-      slider.value = String(analysis[key]);
-      slider.setAttribute('aria-valuetext', analysis[key] + (analysis.mode === 'bands' ? ' dBFS/banda' : ' dBFS/Hz'));
+      slider.min = String(-120 + shift);
+      slider.max = String(shift);
+      slider.value = String(analysis[key] + shift);
+      slider.setAttribute('aria-valuetext', slider.value + ' ' + unit);
     }
   }
 
@@ -333,7 +337,9 @@ export class Views {
       const unchangedHistory = historicalSpectrum && displayed.history &&
         displayed.history === view.frame?.history;
       if (!view.dirty && (displayed === view.frame || unchangedHistory) && !scrolling) continue;
+      const viewRangeChanged = view.frame?.fftHz !== displayed.fftHz;
       view.frame = displayed;
+      if (viewRangeChanged) this.syncSpectrogramLimits(view, module.config.analysis, displayed);
       view.dirty = false;
       if (view.unit && module.type !== 'history') {
         const unit = this.unit(module, displayed);
@@ -364,28 +370,28 @@ export class Views {
   }
 
   unit(module, frame) {
-    const { mode, bandWidth } = module.config.analysis;
+    const { analysis } = module.config;
+    const { mode, bandWidth } = analysis;
+    const kind = representation(module.type, analysis);
     const resolution = frame?.fftSize
       ? ` · FFT ${frame.fftSize} · Δf ${frame.fftHz.toFixed(1)} Hz · ENBW ${frame.inputSpectrum.enbwHz.toFixed(1)} Hz` : '';
-    const band = `dBFS/banda · 1/${bandWidth} oct · trama`;
+    const unit = spectrumUnit(kind);
+    const fraction = kind === 'bands' ? ` · 1/${bandWidth} oct` + (mode === 'balance' ? '' : ' · trama') : '';
     if (module.type === 'spectrogram') {
-      if (mode === 'difference') return 'Hz · Δ PSD (dB)' + resolution;
+      if (mode === 'difference') return 'Hz · Δ nivel (dB) · ' + unit + fraction + resolution;
       if (mode === 'feedback') return frame?.status === 'demo' ? 'Hz · Intensidad sintética' : 'Hz · Candidatos de feedback';
       const axes = mode === 'radial' ? 'Hz angular · Actual al exterior' :
         mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
-      return axes + (frame?.status === 'real' ? ' · ' + (mode === 'bands' ? band : 'dBFS/Hz') + resolution : '');
+      return axes + ' · ' + unit + fraction + resolution;
     }
-    if (module.type === 'rta' && frame?.fftSize) {
-      return 'Hz · ' + (bandMode(mode) ? band : mode === 'psd' ? 'dBFS/Hz' : 'dBFS pico/bin') + resolution;
-    }
+    if (module.type === 'target') return 'Hz · dB relativos · ' + unit + fraction + resolution;
     if (module.type === 'diagnostics') return {
-      stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos · dBFS/Hz',
+      stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos · ' + (kind === 'bands' ? 'dBFS/grupo' : unit),
       drift: 'Hz · Δ dB respecto al inicio',
-    }[mode];
-    if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel (dBFS/Hz)' + resolution;
-    return ({ rta: 'Hz · dB relativos', target: 'Hz · PSD relativa (dB)', persistence: 'Hz · dBFS/Hz',
-      waterfall: 'Hz · dBFS/Hz', history: 'Tiempo · SPL' })[module.type] +
-      (['target', 'persistence', 'waterfall'].includes(module.type) ? resolution : '');
+    }[mode] + fraction + resolution;
+    if (module.type === 'history') return 'Tiempo · SPL';
+    const prefix = module.type === 'persistence' && mode === 'density' ? 'Hz · Ocupación por nivel · ' : 'Hz · ';
+    return prefix + unit + fraction + resolution;
   }
 
   paintMeter(visual, module, frame) {

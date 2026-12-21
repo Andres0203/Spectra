@@ -1,3 +1,4 @@
+import { displayShift, referenceKey, representation, representations, spectrumUnit } from './spectral-display.js';
 import { targetCurveFor, targetPresets } from './target-presets.js';
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
@@ -241,11 +242,16 @@ export class Dialogs {
   analysis(body, module) {
     const { analysis } = module.config;
     const update = diff => this.update(module, 'analysis', diff);
+    const { type } = module;
+    const kind = representation(type, analysis);
+    const frame = this.live.sample();
+    const shift = displayShift(type, analysis, frame);
+    const unit = spectrumUnit(kind);
     if ('averageSeconds' in analysis && analysis.mode !== 'feedback') {
       body.append(field('Average (segundos; 0 = Off)', numeric('number', analysis.averageSeconds,
         averageSeconds => update({ averageSeconds }), { min: 0, max: 10, step: .01 })));
     }
-    if ('smoothing' in analysis && !['bands', 'band-curve'].includes(analysis.mode)) {
+    if ('smoothing' in analysis && kind && kind !== 'bands') {
       body.append(field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))));
     }
     if (module.type === 'diagnostics') {
@@ -255,23 +261,39 @@ export class Dialogs {
     }
     if ('minimum' in analysis && analysis.rangeMode !== 'auto') {
       const scale = (label, key, min, max) => field(label,
-        numeric('number', analysis[key], value => { update({ [key]: value }); this.module(module.id, 'Analysis'); },
-          { min, max, step: 1 }));
+        numeric('number', analysis[key] + shift,
+          value => { update({ [key]: value - shift }); this.module(module.id, 'Analysis'); },
+          { min: min + shift, max: max + shift, step: 1 }));
       body.append(scale('Escala mínima (dB)', 'minimum', module.type === 'diagnostics' && analysis.mode === 'stability' ? 0 : -150, analysis.maximum - 1),
         scale('Escala máxima (dB)', 'maximum', analysis.minimum + 1, module.type === 'diagnostics' ? 120 : 30));
-      if (module.type !== 'diagnostics') body.append(scale('Sensibilidad visual (dB)', 'visualSensitivity', -30, 60),
-        element('p', 'muted', 'Desplaza la escala visible sin cambiar la entrada ni la calibración.'));
+
     }
     if (modes[module.type]) body.append(field('Visualización', select(modes[module.type], analysis.mode, mode => {
-      update(module.type === 'diagnostics' ? { mode, minimum: undefined, maximum: undefined } : { mode }); this.module(module.id, 'Analysis');
+      const diff = { mode };
+      if (type === 'diagnostics') Object.assign(diff, { minimum: undefined, maximum: undefined });
+      if (type === 'spectrogram' && mode === 'bands') diff.representation = 'bands';
+      update(diff); this.module(module.id, 'Analysis');
     })));
-    if (analysis.mode === 'bands' || analysis.mode === 'band-curve') body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => update({ bandWidth }))));
+    if (kind && type !== 'rta') body.append(field('Representación espectral', select(representations, kind, value => {
+      const mode = analysis.mode === 'bands' && value !== 'bands' ? 'vertical' : analysis.mode;
+      update({ representation: value, mode }); this.module(module.id, 'Analysis');
+    })));
+    if (kind) {
+      body.append(field('Sensibilidad visual (dB)', numeric('number', analysis.visualSensitivity,
+        visualSensitivity => { update({ visualSensitivity }); this.module(module.id, 'Analysis'); },
+        { min: -30, max: 60, step: 1 })));
+    }
+    if (kind === 'bands') {
+      body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => {
+        update({ bandWidth }); this.module(module.id, 'Analysis');
+      })), element('p', 'muted', 'La potencia se integra en cada banda. La trama indica un ancho inferior a dos bins FFT.'));
+    }
     if (module.type === 'spectrogram' && analysis.mode === 'difference') {
-      body.append(element('p', 'muted', 'Compara la densidad actual con un espectro capturado del mismo canal 1. La referencia dura hasta detener la captura.'));
-      const status = element('p', 'muted', this.live.sample().spectralReference ? 'Referencia capturada.' : '');
+      body.append(element('p', 'muted', 'Compara el nivel con una referencia del canal 1 tomada con la misma unidad, resolución y ajustes de procesamiento.'));
+      const status = element('p', 'muted', frame.spectralReferences?.has(referenceKey(analysis)) ? 'Referencia capturada.' : '');
       status.setAttribute('role', 'status');
       this.actions(body, [['Tomar espectro de referencia', () => {
-        status.textContent = this.live.spectralReference() ? 'Referencia capturada.' : 'Inicia una captura válida.';
+        status.textContent = this.live.spectralReference(analysis) ? 'Referencia capturada.' : 'Inicia una captura válida.';
       }]]);
       body.append(status);
     }
@@ -285,7 +307,7 @@ export class Dialogs {
         field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
           interpolation => update({ interpolation }))),
         field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
-        element('p', 'muted', 'El worker integra y promedia la potencia de las bandas en cada cuadro FFT. La trama indica ancho inferior a dos bins. El suavizado fraccional actúa en pico/bin y PSD. Los marcadores conservan su análisis narrowband.'));
+        element('p', 'muted', 'El suavizado fraccional actúa en pico/bin y densidad. Los marcadores usan la resolución completa de la FFT.'));
       if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
     if (module.type === 'target') {
@@ -299,9 +321,10 @@ export class Dialogs {
         curve.value = targetCurveFor(targetPreset, this.workspace.find(module.id).config.analysis.targetCurve);
         status.textContent = '';
       });
-      body.append(field('Preset de curva objetivo', preset),
-        field('Suavizar también la referencia', checkbox(analysis.smoothTarget, smoothTarget => update({ smoothTarget }))),
-        field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
+      body.append(field('Preset de curva objetivo', preset));
+      if (kind !== 'bands') body.append(field('Suavizar también la referencia', checkbox(analysis.smoothTarget,
+        smoothTarget => update({ smoothTarget }))));
+      body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
         tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })),
         field('Curva objetivo (Hz y dB)', curve),
         field('Umbral mínimo de señal (dBFS)', numeric('number', analysis.signalFloor,
@@ -319,11 +342,11 @@ export class Dialogs {
     }
     if (module.type === 'spectrogram') {
       const limit = (label, key, min, max) => field(label,
-        numeric('number', analysis[key], value => {
+        numeric('number', analysis[key] + shift, displayValue => {
+          const value = displayValue - shift;
           const next = key === 'floor' && analysis.threshold === analysis.floor ? { floor: value, threshold: value } : { [key]: value };
           update(next); this.module(module.id, 'Analysis');
-        }, { min, max, step: 1 }));
-      const unit = analysis.mode === 'bands' ? 'dBFS/banda' : 'dBFS/Hz';
+        }, { min: min + shift, max: max + shift, step: 1 }));
       if (!['difference', 'feedback'].includes(analysis.mode)) body.append(limit(`Piso (${unit})`, 'floor', -120, analysis.ceiling - 1),
         limit(`Techo (${unit})`, 'ceiling', analysis.floor + 1, 0),
         limit(`Umbral de color (${unit})`, 'threshold', analysis.floor, analysis.ceiling));
@@ -332,7 +355,7 @@ export class Dialogs {
           interpolation => update({ interpolation }))));
     }
     if ('seconds' in analysis) body.append(field('Historial (s)', select(['6', '12', '30', '60'], analysis.seconds, seconds => update({ seconds }))));
-    if (module.type === 'waterfall') body.append(field('Representación', select(['Malla', 'Capas', 'Superficie'], analysis.style, style => update({ style }))));
+    if (module.type === 'waterfall') body.append(field('Estilo del Waterfall', select(['Malla', 'Capas', 'Superficie'], analysis.style, style => update({ style }))));
     if ('metric' in analysis) {
       const metric = metrics[analysis.metric];
       body.append(field('Métrica', select(Object.keys(metrics), analysis.metric, value => {

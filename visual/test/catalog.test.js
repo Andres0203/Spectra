@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bandMean, frequencyBands, modes } from '../src/catalog.js';
+import { modes } from '../src/catalog.js';
 import { normalizeConfig, registry } from '../src/registry.js';
 import { frequencies } from '../src/providers.js';
+import { octaveBands } from '../src/dsp/spectra-rta.mjs';
+import { densityProjection } from '../src/spectral-display.js';
 
 test('catalogue choices, headings and variant settings round-trip per instance', () => {
   assert.deepEqual(Object.keys(registry), ['rta', 'target', 'spectrogram', 'persistence', 'diagnostics', 'waterfall', 'meter', 'history']);
@@ -18,13 +20,15 @@ test('catalogue choices, headings and variant settings round-trip per instance',
   }
 });
 
-test('logarithmic bands count every input bin once and mean power preserves flat levels', () => {
-  for (const divisions of [3, 6, 12]) {
-    const bands = frequencyBands(frequencies, divisions);
+test('band projection of constant density integrates the actual bandwidth without gaps', () => {
+  for (const divisions of [3, 6, 12, 24, 48]) {
+    const bands = octaveBands(8192, 48000, divisions);
     const flat = frequencies.map(() => -24);
-    assert.equal(bands.reduce((sum, band) => sum + band.end - band.start, 0), frequencies.length);
-    assert.equal(bands[0].start, 0);
-    assert.equal(bands.at(-1).end, frequencies.length);
-    assert.ok(bands.every(band => Math.abs(bandMean(flat, band.start, band.end) + 24) < 1e-10));
+    const integrated = densityProjection(frequencies, bands)(flat);
+    const total = integrated.reduce((sum, level) => sum + 10 ** (level / 10), 0);
+    assert.ok(Math.abs(total / ((20000 - 20) * 10 ** (-24 / 10)) - 1) < 1e-6);
+    for (const [index, band] of bands.entries()) {
+      assert.ok(Math.abs(integrated[index] - (-24 + 10 * Math.log10(band.high - band.low))) < 1e-5);
+    }
   }
 });

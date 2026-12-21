@@ -1,3 +1,4 @@
+import { representations, scaleKey } from './spectral-display.js';
 import { targetPresets } from './target-presets.js';
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
@@ -16,10 +17,10 @@ export const metrics = {
 export const registry = {
   rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false } },
   target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '', targetPreset: 'Custom', smoothing: 'Off', smoothTarget: false, averageSeconds: 1, signalFloor: -78 } },
-  spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -112, ceiling: -42, threshold: -112, averageSeconds: 0, interpolation: 'smooth' } },
-  persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', averageSeconds: 0 } },
+  spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { smoothing: 'Off', seconds: '30', floor: -112, ceiling: -42, threshold: -112, averageSeconds: 0, interpolation: 'smooth' } },
+  persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
   diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
-  waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas', averageSeconds: 0 } },
+  waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas', smoothing: 'Off', averageSeconds: 0 } },
   meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110 } },
   history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
 };
@@ -51,8 +52,14 @@ export function normalizeConfig(type, candidate, floating = false) {
   const input = candidate?.analysis ?? {};
   const analysis = { ...defaults };
   if (modes[type]) analysis.mode = pick(input.mode, modes[type].map(([key]) => key), modes[type][0][0]);
-  if (type === 'rta' || type === 'spectrogram') {
+  if (['target', 'spectrogram', 'persistence', 'waterfall', 'diagnostics'].includes(type)) {
+    analysis.representation = pick(input.representation, representations.map(([key]) => key), 'psd');
+  }
+  if (type === 'rta' || analysis.representation) {
     analysis.bandWidth = pick(input.bandWidth, bandWidths.map(([key]) => key), '3');
+    analysis.scaleReference = pick(input.scaleReference,
+      ['psd', 'narrowband', ...bandWidths.map(([key]) => 'bands:' + key)], scaleKey(type, analysis) ?? 'psd');
+    analysis.visualSensitivity = number(input.visualSensitivity, 0, -30, 60);
   }
   if (type === 'rta') {
     analysis.feedback = input.feedback === true;
@@ -70,7 +77,6 @@ export function normalizeConfig(type, candidate, floating = false) {
   if (['rta', 'target', 'persistence', 'waterfall'].includes(type)) {
     analysis.minimum = number(input.minimum, type === 'target' ? -12 : -90, -150, 29);
     analysis.maximum = number(input.maximum, Math.max(analysis.minimum + 1, type === 'target' ? 12 : 0), analysis.minimum + 1, 30);
-    analysis.visualSensitivity = number(input.visualSensitivity, 0, -30, 60);
   }
   if (type === 'diagnostics') {
     const [lower, upper] = { stability: [0, 8], balance: [-120, 0], drift: [-12, 12] }[analysis.mode];

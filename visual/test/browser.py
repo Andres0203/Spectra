@@ -419,20 +419,42 @@ with sync_playwright() as p:
         ('diagnostics', 'Diagnóstico espectral', ['balance', 'drift', 'stability']),
         ('history', 'SPL History', []),
     ]
+    spectral = {'target', 'spectrogram', 'persistence', 'waterfall', 'diagnostics'}
+    persistence_id = None
     for kind, label, variants in catalog:
         if label:
             page.locator('#add').click()
             page.locator('dialog').get_by_role('button', name=label).click()
         module = page.locator(f'.dock .module[data-type="{kind}"]').first
         expect(module.locator('canvas')).to_be_visible()
-        if variants:
+        if variants or kind in spectral:
             module.locator('.module-menu').click()
             page.get_by_role('button', name='Analysis', exact=True).click()
             for mode in variants:
                 page.get_by_label('Visualización').select_option(mode)
                 expect(module).to_have_attribute('data-visualization', mode)
                 page.wait_for_timeout(100)
+            if kind in spectral:
+                representation = page.get_by_label('Representación espectral')
+                representation.select_option('narrowband')
+                if kind in {'spectrogram', 'waterfall', 'target', 'persistence'}:
+                    expect(module.locator('.graph-foot')).to_contain_text('dBFS pico/bin')
+                representation.select_option('bands')
+                page.get_by_role('dialog').locator('label').filter(has_text='Bandas').locator('select').select_option('48')
+                expect(module.locator('.graph-foot')).to_contain_text('1/48 oct')
+                if kind == 'persistence':
+                    persistence_id = module.get_attribute('data-module')
+                    page.get_by_label('Visualización').select_option('density')
+                    page.get_by_label('Sensibilidad visual (dB)').fill('9')
+                    page.get_by_label('Sensibilidad visual (dB)').press('Tab')
             page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).click()
+    assert page.evaluate("""async id => {
+      const { load } = await import('./src/storage.js');
+      const state = load(localStorage);
+      return Object.values(state.layouts).some(workspace => workspace.modules.some(module => module.id === id &&
+        module.config.analysis.representation === 'bands' && module.config.analysis.bandWidth === '48' &&
+        module.config.analysis.visualSensitivity === 9 && module.config.analysis.mode === 'density'));
+    }""", persistence_id), 'Spectral settings must persist together'
     page.locator('#mode').click()
     expect(custom_rta).to_have_attribute('data-header', 'auto')
     chart = custom_rta.locator('canvas')
