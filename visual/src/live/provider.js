@@ -14,6 +14,7 @@ export class LiveProvider {
     this.id = 0;
     this.epoch = 0;
     this.history = [];
+    this.historySlot = null;
     this.pending = new Map();
   }
 

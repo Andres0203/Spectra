@@ -65,7 +65,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
 
         def begin():
             page.locator('#capture').click()
-            expect(page.locator('#signal')).to_have_text('Captura real', timeout=10000)
+            try:
+                expect(page.locator('#signal')).to_have_text('Captura real', timeout=10000)
+            except AssertionError as error:
+                raise AssertionError(f'{error}\nPage errors: {errors}\n'
+                                     f'Capture state: {page.locator("#capture").text_content()}\n'
+                                     f'Diagnostic: {page.locator("#signal").get_attribute("title")}') from error
 
         def stop():
             page.locator('#capture').click()
