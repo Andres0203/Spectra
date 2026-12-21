@@ -1,3 +1,4 @@
+import { noticeId } from './live/dataset.js';
 import { displayShift, representation, spectrumUnit } from './spectral-display.js';
 import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
@@ -16,8 +17,8 @@ export class Views {
   frozen = new Map();
   timer = null;
 
-  constructor({ workspace, root, dock, floats, full, onMenu, onFrame, commit, persist }) {
-    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFrame, commit, persist });
+  constructor({ workspace, root, dock, floats, full, onMenu, onFeedback, onFrame, commit, persist }) {
+    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFeedback, onFrame, commit, persist });
     this.resize = new ResizeObserver(entries => {
       if (entries.some(entry => entry.target === root)) { this.position(); this.placeDock(); }
       for (const entry of entries) {
@@ -99,6 +100,11 @@ export class Views {
       view.canvas.setAttribute('role', 'img');
       view.canvas.setAttribute('aria-label', registry[module.type].title);
       graph.append(view.canvas, view.note);
+      if (module.type === 'rta') {
+        view.feedbackTargets = element('div', 'feedback-markers');
+        view.feedbackButtons = new Map();
+        graph.append(view.feedbackTargets);
+      }
       if (module.type === 'spectrogram') {
         const limits = element('div', 'spectrogram-limits');
         view.limits = { node: limits };
@@ -355,6 +361,7 @@ export class Views {
       }
       if (!view.meter) {
         drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
+        if (view.feedbackTargets) this.updateFeedbackTargets(view, displayed);
         const reference = graphReference(module, displayed) ||
           (module.type === 'diagnostics' && view.cache.diagnosticInsufficient ? 'Señal insuficiente para el diagnóstico' : '') ||
           (module.type === 'target' && displayed.status === 'real' && view.cache.insufficient
@@ -368,6 +375,40 @@ export class Views {
           candidate.status === 'rising' ? 'Crecimiento tonal' : 'Posible feedback');
         view.note.textContent = reference || view.cache.rangeNote || feedbackNote || (displayed.status === 'demo' ? 'Demo' : '');
       }
+    }
+  }
+
+  updateFeedbackTargets(view, frame) {
+    const targets = frame.status === 'real' && !frame.digital ? view.cache.feedbackTargets.filter(item => item.event) : [];
+    const active = new Set();
+    const height = targets.length ? view.canvas.clientHeight : 0;
+    for (const target of targets) {
+      const { event, top, left, right } = target;
+      const id = noticeId(event);
+      active.add(id);
+      let control = view.feedbackButtons.get(id);
+      if (!control) {
+        control = button('', () => this.onFeedback(event), 'feedback-marker');
+        control.setAttribute('aria-label', 'Etiquetar aviso de ' + event.hz.toFixed(1) + ' Hz');
+        control.setAttribute('aria-haspopup', 'dialog');
+        view.feedbackButtons.set(id, control);
+        view.feedbackTargets.append(control);
+      }
+      // Enlarge the touch area without taking the hit zone of another marker.
+      let start = Math.max(0, top - 13), end = Math.min(height, top + 31);
+      for (const other of targets) {
+        if (other === target || other.left >= right || other.right <= left) continue;
+        const boundary = (other.top + top + 17) / 2;
+        if (other.top < top) start = Math.max(start, boundary);
+        if (other.top > top) end = Math.min(end, boundary);
+      }
+      const area = `left:${left}px;top:${start}px;width:${right - left}px;height:${Math.max(17, end - start)}px`;
+      if (control.getAttribute('style') !== area) control.setAttribute('style', area);
+    }
+    for (const [id, control] of view.feedbackButtons) {
+      if (active.has(id)) continue;
+      control.remove();
+      view.feedbackButtons.delete(id);
     }
   }
 

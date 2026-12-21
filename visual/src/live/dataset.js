@@ -1,5 +1,25 @@
 const schema = 'spectra-feedback-dataset-v1';
 const limit = 1024;
+export const recentNoticeLimit = 32;
+const eventIndex = 'candidate-event';
+
+const noticeKey = ({ sessionId, segment, id, time }) => [sessionId, segment, id, time];
+export const noticeId = event => JSON.stringify(noticeKey(event));
+
+const storedEvent = example => ({ ...example.candidate,
+  segment: example.analysis?.segment, sessionId: example.sessionId });
+
+function insertExample(store, result, example) {
+  const request = store.count();
+  request.onsuccess = () => {
+    if (request.result >= limit) return result(false);
+    // Keep the spectral crop and provenance without storing PCM or device identifiers.
+    const { sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis, quality, candidate } = example;
+    store.add({ sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis,
+      ...(quality ? { quality } : {}), ...(candidate ? { candidate } : {}) });
+    result(true);
+  };
+}
 
 export class SpectralArchive {
   constructor(indexedDB) { this.indexedDB = indexedDB; }
@@ -7,10 +27,24 @@ export class SpectralArchive {
   open() {
     if (!this.indexedDB) return Promise.reject(new Error('Almacenamiento espectral no disponible.'));
     return this.db ??= new Promise((resolve, reject) => {
-      const request = this.indexedDB.open(schema, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('examples', { keyPath: 'key', autoIncrement: true });
+      const request = this.indexedDB.open(schema, 2);
+      request.onupgradeneeded = ({ oldVersion }) => {
+        const store = oldVersion ? request.transaction.objectStore('examples')
+          : request.result.createObjectStore('examples', { keyPath: 'key', autoIncrement: true });
+        store.createIndex(eventIndex, ['sessionId', 'analysis.segment', 'candidate.id', 'candidate.time']);
+      };
+      let blocked = false;
+      request.onblocked = () => {
+        blocked = true;
+        reject(new Error('Cierra otras pestañas de Spectra para actualizar el archivo.'));
+      };
       request.onerror = () => reject(request.error);
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (blocked) { db.close(); return; }
+        db.onversionchange = () => { db.close(); this.db = null; };
+        resolve(db);
+      };
     }).catch(error => {
       this.db = null;
       throw error;
@@ -29,15 +63,47 @@ export class SpectralArchive {
   }
 
   add(example) {
+    return this.transaction('readwrite', (store, result) => insertExample(store, result, example));
+  }
+
+  labelNotice(event, label, spectrum) {
     return this.transaction('readwrite', (store, result) => {
-      const request = store.count();
+      const request = store.index(eventIndex).openCursor(noticeKey(event), 'prev');
       request.onsuccess = () => {
-        if (request.result >= limit) return result(false);
-        // Persist only the labelled spectral example, with no PCM or input-device identifier.
-        const { sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis, quality, candidate } = example;
-        store.add({ sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis,
-          ...(quality ? { quality } : {}), ...(candidate ? { candidate } : {}) });
-        result(true);
+        const saved = request.result?.value;
+        if (saved) {
+          if (saved.label !== label) store.put({ ...saved, label });
+          result(true);
+        } else if (spectrum) insertExample(store, result, { ...spectrum, label });
+        else result(null);
+      };
+    });
+  }
+
+  noticeLabel(event) {
+    return this.transaction('readonly', (store, result) => {
+      const request = store.index(eventIndex).openCursor(noticeKey(event), 'prev');
+      request.onsuccess = () => result(request.result?.value.label);
+    });
+  }
+
+  recentNotices() {
+    return this.transaction('readonly', (store, result) => {
+      const notices = [];
+      const seen = new Set();
+      const request = store.openCursor(null, 'prev');
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return result(notices);
+        const { candidate, label, sessionId, analysis } = cursor.value;
+        if (candidate && Number.isFinite(analysis?.segment) && sessionId) {
+          const event = storedEvent(cursor.value);
+          const id = noticeId(event);
+          if (!seen.has(id)) notices.push({ event, label });
+          seen.add(id);
+        }
+        if (notices.length === recentNoticeLimit) result(notices);
+        else cursor.continue();
       };
     });
   }

@@ -14,6 +14,7 @@ export class LiveAnalysis {
     Object.assign(this, { fs, source, profile, sessionId, bandRequests });
     this.auditBuffer = new Float32Array(65536);
     this.auditCount = 0;
+    this.reportedNotices = new WeakSet();
     this.configure(fftSize);
   }
 
@@ -127,7 +128,7 @@ export class LiveAnalysis {
       inputSpectrum: { ...latest.quality, dcDelay: this.engine.dcDelay ?? 0, dc: latest.inputDc, subBassDbfs: 10 * Math.log10(latest.inputSubBassPower) },
       feedback: latest.candidates.map(({ id, hz, level, status, score, event, recommendation }) => ({
         id, hz, level, status, strength: score / 100, severity: status === 'high' ? 'high' : 'warn',
-        event: event && { id: event.id, hz: event.hz, time: event.time, segment: this.segment, sessionId: this.engine.sessionId },
+        event: event && this.noticeIdentity(event),
         recommendation,
       })),
     } };
@@ -149,6 +150,29 @@ export class LiveAnalysis {
 
   audit() { return summarizePcmAudit(this.auditSnapshot()); }
 
+  noticeIdentity({ id, hz, time }) {
+    return { id, hz, time, segment: this.segment, sessionId: this.engine.sessionId };
+  }
+
+  newNotices() {
+    if (this.source?.digital) return [];
+    const notices = [];
+    for (const snapshot of this.engine.dataset.snapshots.values()) {
+      const { candidate } = snapshot;
+      if (this.reportedNotices.has(candidate)) continue;
+      this.reportedNotices.add(candidate);
+      notices.push({ event: this.noticeIdentity(candidate),
+        spectrum: { ...snapshot, sessionId: this.engine.sessionId, analysis: this.describeAnalysis() } });
+    }
+    return notices;
+  }
+
+  describeAnalysis() {
+    return { input: 'capture', channel: 1, sampleRate: this.fs, fftSize: this.engine.n,
+      hop: this.engine.hop, window: 'periodic-hann', dcRemoved: true, spectrum: 'uncompensated',
+      segment: this.segment, source: this.source?.identified ? 'identified-input' : 'unidentified-system-input' };
+  }
+
   example(hz, label, event) {
     if (this.source?.digital) return null;
     const { dataset } = this.engine;
@@ -168,8 +192,6 @@ export class LiveAnalysis {
         dataset.remove(id);
       }
     }
-    return { ...example, analysis: { input: 'capture', channel: 1, sampleRate: this.fs, fftSize: this.engine.n,
-      hop: this.engine.hop, window: 'periodic-hann', dcRemoved: true, spectrum: 'uncompensated',
-      segment: this.segment ?? 0, source: this.source?.identified ? 'identified-input' : 'unidentified-system-input' } };
+    return { ...example, analysis: this.describeAnalysis() };
   }
 }

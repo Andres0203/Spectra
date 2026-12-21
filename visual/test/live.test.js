@@ -58,12 +58,13 @@ test('shared engine exposes matching RTA, spectrogram, meters, candidate and a l
   assert.equal(analysis.reference, null);
 });
 
-test('early RTA candidates keep the first spectral example, even after the tone stops', () => {
+test('early RTA candidates publish their first spectral crop once, even after the tone stops', () => {
   const analysis = new LiveAnalysis({ fs, sessionId: 'early' });
   const hop = analysis.engine.hop;
   const onset = .5;
   const frequency = 2510;
   let event, first, alertLatency, end;
+  const notices = [];
   for (end = 0; end < 3 * fs; end += hop) {
     const pcm = Float32Array.from({ length: hop }, (_, i) => {
       const time = (end + i) / fs - onset;
@@ -71,6 +72,7 @@ test('early RTA candidates keep the first spectral example, even after the tone 
         : .01 * 10 ** (time / .4) * Math.sin(2 * Math.PI * frequency * time);
     });
     const { frame } = analysis.push(pcm, end);
+    notices.push(...analysis.newNotices());
     const candidate = frame?.feedback.find(item => Math.abs(item.hz - frequency) < 2);
     if (!event && candidate) {
       assert.equal(candidate.status, 'rising');
@@ -80,6 +82,12 @@ test('early RTA candidates keep the first spectral example, even after the tone 
     }
   }
   assert.ok(alertLatency > 0 && alertLatency < .4, alertLatency);
+  const [notice] = notices.filter(item => item.event.id === event.id);
+  assert.equal(notices.filter(item => item.event.id === event.id).length, 1);
+  assert.deepEqual(notice.event, event);
+  assert.deepEqual(notice.spectrum.db, first.db);
+  assert.deepEqual(notice.spectrum.analysis, first.analysis);
+  assert.equal(notice.spectrum.label, undefined);
   const later = analysis.example(frequency, 'feedback', event);
   assert.equal(later.label, 'feedback');
   assert.deepEqual(later.db, first.db);
@@ -90,7 +98,9 @@ test('early RTA candidates keep the first spectral example, even after the tone 
   assert.ok(later.times[0] < 0 && later.times.at(-1) === 0);
   assert.throws(() => analysis.example(frequency, 'feedback', { ...event, time: event.time + 1 }), /ya no está disponible/);
   analysis.configure(4096);
+  assert.deepEqual(analysis.newNotices(), []);
   assert.throws(() => analysis.example(frequency, 'feedback', event), /ya no está disponible/);
+  assert.deepEqual(notice.spectrum.db, first.db);
 });
 
 test('offset requires a clean second and displays calibrated units only for the matching chain', () => {

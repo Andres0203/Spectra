@@ -12,6 +12,10 @@ function textInput(value, placeholder = '') {
   return Object.assign(element('input'), { value, placeholder, maxLength: 100 });
 }
 
+const noticeLabels = { feedback: 'Feedback', 'non-feedback': 'Falso positivo', uncertain: 'Dudoso' };
+const noticeFrequency = event => event.hz.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' Hz';
+const noticeTime = event => event.time.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' s';
+
 export class LivePanels {
   constructor(dialogs, live) { Object.assign(this, { dialogs, live }); }
 
@@ -309,6 +313,69 @@ export class LivePanels {
     });
   }
 
+  labelFeedback(event, previousLabel) {
+    const { dialogs, live } = this;
+    dialogs.show('Etiquetar aviso · ' + noticeFrequency(event), body => {
+      const status = element('p', 'muted');
+      status.setAttribute('role', 'status');
+      const actions = element('div', 'actions');
+      let saving = false;
+      const controls = Object.entries(noticeLabels).map(([value, label]) => {
+        const control = button(label, async () => {
+          if (saving) return;
+          saving = true;
+          for (const item of controls) item.disabled = true;
+          try {
+            await live.label(event.hz, value, event);
+            if (body.isConnected) dialogs.dialog.close();
+            dialogs.notify('Etiqueta guardada · ' + label);
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            saving = false;
+            for (const item of controls) item.disabled = false;
+          }
+        });
+        actions.append(control);
+        return control;
+      });
+      const mark = value => {
+        if (saving || !body.isConnected) return;
+        for (const [index, control] of controls.entries()) {
+          const selected = Object.keys(noticeLabels)[index] === value;
+          control.classList.toggle('primary', selected);
+          control.setAttribute('aria-pressed', String(selected));
+        }
+      };
+      body.append(status, actions);
+      dialogs.actions(body, [['Avisos recientes', () => this.recentFeedback()]]);
+      mark(previousLabel);
+      if (!previousLabel) void live.archive.noticeLabel(event).then(mark).catch(error => {
+        status.textContent = error.message;
+      });
+    });
+  }
+
+  recentFeedback() {
+    const { dialogs, live } = this;
+    dialogs.show('Avisos recientes', body => {
+      const status = element('p', 'muted', 'Leyendo avisos…');
+      status.setAttribute('role', 'status');
+      const list = element('div', 'list recent-feedback');
+      body.append(status, list);
+      dialogs.actions(body, [['Ejemplos espectrales', () => this.dataset()]]);
+      void live.recentFeedback().then(notices => {
+        status.textContent = notices.length ? '' : 'Todavía no hay avisos disponibles.';
+        for (const { event, label } of notices) {
+          const control = button('', () => this.labelFeedback(event, label));
+          control.append(element('span', '', noticeFrequency(event) + ' · ' + noticeTime(event)),
+            element('span', 'muted', noticeLabels[label] ?? 'Sin etiqueta'));
+          list.append(control);
+        }
+      }).catch(error => { status.textContent = error.message; });
+    });
+  }
+
   dataset() {
     const { dialogs, live } = this;
     dialogs.show('Ejemplos espectrales locales', body => {
@@ -360,6 +427,7 @@ export class LivePanels {
       body.append(save, feedback);
       dialogs.actions(body, [
         ['Volver', () => dialogs.settings()],
+        ['Avisos recientes', () => this.recentFeedback()],
         ['Exportar JSON', async () => {
           try {
             const url = URL.createObjectURL(new Blob([await live.archive.export()], { type: 'application/json' }));

@@ -3,7 +3,7 @@ import { bandKey } from './bands.js';
 import { fftSizes } from './analysis.js';
 import { Capture, devices } from '../capture/capture.js';
 import { noSignal } from '../providers.js';
-import { SpectralArchive } from './dataset.js';
+import { noticeId, recentNoticeLimit, SpectralArchive } from './dataset.js';
 import { appleGeneralCalibration, calibrationFor, localInstallation, matchingProfile, readInputs, sameProfileRoute, saveInputs, sourceIdentity } from './profiles.js';
 
 // The worklet feeds the worker directly. The UI receives bounded display frames and diagnostics.
@@ -23,6 +23,7 @@ export class LiveProvider {
     this.meterHistory = [];
     this.historySlot = null;
     this.pending = new Map();
+    this.feedbackNotices = new Map();
   }
 
   sample(now = performance.now()) {
@@ -318,6 +319,15 @@ export class LiveProvider {
         run.historyStep = data.step * Math.max(1, Math.round(85 / data.step));
         run.blank = new Float32Array(run.frequencies.length).fill(NaN);
         break;
+      case 'feedback-notices':
+        for (const notice of data.notices) {
+          const key = noticeId(notice.event);
+          this.feedbackNotices.set(key, notice);
+          if (this.feedbackNotices.size > recentNoticeLimit) {
+            this.feedbackNotices.delete(this.feedbackNotices.keys().next().value);
+          }
+        }
+        break;
       case 'frame': {
         run.worker.postMessage({ type: 'display-ack' });
         const { row, timeMs, ...values } = data.frame;
@@ -399,9 +409,32 @@ export class LiveProvider {
 
   measure(reference, options) { return this.request('reference', { type: 'reference', reference, options }); }
 
+  async recentFeedback() {
+    const inMemory = Array.from(this.feedbackNotices.values(), ({ event }) => event).reverse();
+    const saved = await this.archive.recentNotices();
+    const labelled = new Map(saved.map(notice => [noticeId(notice.event), notice]));
+    const unique = new Map(inMemory.map(event => {
+      const key = noticeId(event);
+      return [key, { event, label: labelled.get(key)?.label }];
+    }));
+    for (const notice of saved) {
+      const key = noticeId(notice.event);
+      if (!unique.has(key)) unique.set(key, notice);
+    }
+    return [...unique.values()].slice(0, recentNoticeLimit);
+  }
+
   async label(hz, label, event) {
-    const id = crypto.randomUUID();
-    const example = await this.request(id, { type: 'example', id, hz, label, event });
-    if (!await this.archive.add(example)) throw new Error('Archivo lleno. Exporta y borra los ejemplos para continuar.');
+    if (event) {
+      const spectrum = this.feedbackNotices.get(noticeId(event))?.spectrum;
+      const saved = await this.archive.labelNotice(event, label, spectrum);
+      if (saved === null) throw new Error('El espectro de ese aviso ya no está disponible.');
+      if (saved) return;
+    } else {
+      const id = crypto.randomUUID();
+      const example = await this.request(id, { type: 'example', id, hz, label });
+      if (await this.archive.add(example)) return;
+    }
+    throw new Error('Archivo lleno. Exporta y borra los ejemplos para continuar.');
   }
 }

@@ -308,7 +308,8 @@ export class Dialogs {
           interpolation => update({ interpolation }))),
         field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
         element('p', 'muted', 'El suavizado fraccional actúa en pico/bin y densidad. Los marcadores usan la resolución completa de la FFT.'));
-      if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
+      if (analysis.feedback) this.actions(body, [['Avisos recientes', () => this.livePanels.recentFeedback()],
+        ['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
     if (module.type === 'target') {
       body.append(element('p', 'muted', 'Los puntos objetivo representan la forma relativa de la densidad espectral de potencia. La comparación quita la diferencia de nivel global.'));

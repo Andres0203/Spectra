@@ -35,6 +35,9 @@ function receive({ data }) {
     if (offset !== null) postMessage({ type: 'offset', offset, referenceQuality });
     if (referenceError) postMessage({ type: 'reference-error', message: referenceError });
     if (frame) {
+      // A short-lived warning must survive even when a newer frame replaces it for display.
+      const notices = analysis.newNotices();
+      if (notices.length) postMessage({ type: 'feedback-notices', notices });
       pendingFrame = frame;
       display();
     }

@@ -36,9 +36,10 @@ function prepare(canvas) {
 const severityColors = { warn: '#FFD43B', high: '#FF7849', critical: '#FF4D4F' };
 function markers(ctx, items, box, y, alpha) {
   const placed = [];
+  if (!alpha) return placed;
   ctx.globalAlpha = alpha;
   ctx.font = '10px "DM Mono", monospace';
-  for (const { hz, level, severity } of items) {
+  for (const { hz, level, severity, event } of items) {
     const x = box.x + logPosition(hz) * box.w;
     if (!Number.isFinite(x) || x < box.x || x > box.x + box.w) continue;
     const label = frequencyLabel(hz) + ' Hz';
@@ -48,7 +49,7 @@ function markers(ctx, items, box, y, alpha) {
     let top = box.y + 6;
     while (placed.some(rect => top < rect.top + 19 && top + 19 > rect.top && left < rect.right + 4 && left + width > rect.left - 4)) top += 20;
     if (top + 18 > box.y + box.h) continue;
-    placed.push({ top, left, right: left + width });
+    placed.push({ top, left, right: left + width, event });
     const color = severityColors[severity] ?? severityColors.warn;
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
@@ -65,6 +66,7 @@ function markers(ctx, items, box, y, alpha) {
     ctx.fillText(label, left + 6, top + 12);
   }
   ctx.globalAlpha = 1;
+  return placed;
 }
 
 function axes(ctx, box, theme, appearance, labels, y, frequency) {
@@ -103,6 +105,7 @@ export function chartBox(width, height) {
 }
 
 export function drawChart(canvas, module, frame, theme, cache, now) {
+  cache.feedbackTargets = [];
   const prepared = prepare(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
@@ -298,7 +301,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
         const level = bandLevel?.(item.hz) ?? trace?.[bin];
         return { ...item, level: Number.isFinite(level) ? level : lower };
       });
-      markers(ctx, candidates, box, plotY, appearance.markers);
+      cache.feedbackTargets = markers(ctx, candidates, box, plotY, appearance.markers);
     }
   }
   if (bands && module.type !== 'rta' && !balance) {

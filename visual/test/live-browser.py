@@ -21,7 +21,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get('SPECTRA_CHROMIUM'),
                                     args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
-        page = browser.new_page(viewport={'width': 1366, 'height': 1024}, reduced_motion='reduce')
+        page = browser.new_page(viewport={'width': 1366, 'height': 1024}, reduced_motion='reduce', has_touch=True)
         errors, external = [], []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.on('request', lambda request: external.append(request.url)
@@ -81,6 +81,34 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             page.wait_for_function("window.fixtureState === 'ended/closed'")
 
         page.goto(url)
+        # Simulate an installed app with a version-1 archive and an existing manual example.
+        legacy = page.evaluate("""async () => {
+          const example = { sessionId: 'legacy-manual', label: 'uncertain', frequencyHz: 420,
+            binHz: 5, centerBin: 84, frames: 2, bins: 3, times: [-.04, 0], db: [-62, -42, -70, -63, -40, -71] };
+          await new Promise((resolve, reject) => {
+            const request = indexedDB.open('spectra-feedback-dataset-v1', 1);
+            request.onupgradeneeded = () =>
+              request.result.createObjectStore('examples', { keyPath: 'key', autoIncrement: true });
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+              const db = request.result;
+              const tx = db.transaction('examples', 'readwrite');
+              tx.onabort = () => reject(tx.error);
+              tx.oncomplete = () => { db.close(); resolve(); };
+              tx.objectStore('examples').add(example);
+            };
+          });
+          return example;
+        }""")
+
+        def exported():
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Exportar JSON', exact=True).click()
+            examples = json.loads(download.value.path().read_text())['examples']
+            old = next(item for item in examples if item['sessionId'] == 'legacy-manual')
+            assert {key: value for key, value in old.items() if key != 'id'} == legacy, old
+            return [item for item in examples if 'candidate' in item]
+
         page.locator('#workspace-picker').click()
         page.get_by_role('button', name='Feedback', exact=True).click()
         begin()
@@ -109,7 +137,17 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('Balance Parseval')
         close()
 
+        marker = page.get_by_role('button', name=re.compile(r'^Etiquetar aviso de (99[4-9]|100[0-6])\.\d Hz$')).first
+        marker.tap(timeout=10000)
+        expect(page.get_by_role('heading', name=re.compile('Etiquetar aviso'))).to_be_visible()
+        for label in ['Feedback', 'Falso positivo', 'Dudoso']:
+            expect(page.get_by_role('dialog').get_by_role('button', name=label, exact=True)).to_be_visible()
+        page.get_by_role('dialog').get_by_role('button', name='Feedback', exact=True).tap()
+        expect(page.locator('#notice')).to_have_text('Etiqueta guardada · Feedback')
+
         settings('Ejemplos espectrales')
+        [first_notice] = exported()
+        assert first_notice['label'] == 'feedback'
         page.get_by_label('Etiqueta manual').select_option('non-feedback')
         candidate = page.get_by_label('Candidato RTA')
         choices = candidate.locator('option').evaluate_all('(items) => items.map(item => item.value).filter(Boolean)')
@@ -120,7 +158,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         save_example = page.get_by_role('button', name='Guardar ejemplo', exact=True)
         page.wait_for_timeout(2200)
         save_example.click()
-        expect(page.get_by_text('1 de 1024 ejemplos locales', exact=False)).to_be_visible()
+        expect(page.get_by_text('2 de 1024 ejemplos locales', exact=False)).to_be_visible()
+        [corrected] = exported()
+        assert corrected == {**first_notice, 'label': 'non-feedback'}, corrected
         close()
 
         page.locator('#workspace-picker').click()
@@ -151,6 +191,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         expect(page.locator('#capture')).to_have_text('Detener')
         stop()
         page.reload()
+        settings('Ejemplos espectrales')
+        page.get_by_role('button', name='Avisos recientes', exact=True).tap()
+        page.get_by_role('button', name=re.compile('Falso positivo$')).tap()
+        expect(page.get_by_role('dialog').get_by_role('button', name='Falso positivo', exact=True)).to_have_attribute('aria-pressed', 'true')
+        page.get_by_role('dialog').get_by_role('button', name='Dudoso', exact=True).tap()
+        expect(page.locator('#notice')).to_have_text('Etiqueta guardada · Dudoso')
         begin()
         for meter in meters.all():
             expect(meter).to_contain_text('dBFS')
@@ -262,11 +308,10 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         expect(page.locator('[data-type=history] .graph-foot')).to_contain_text('dB SPL estimado')
 
         settings('Ejemplos espectrales')
-        expect(page.get_by_text('1 de 1024 ejemplos locales', exact=False)).to_be_visible()
-        with page.expect_download() as download:
-            page.get_by_role('button', name='Exportar JSON', exact=True).click()
-        record = json.loads(download.value.path().read_text())['examples'][0]
-        assert record['label'] == 'non-feedback' and len(record['db']) == record['frames'] * record['bins']
+        expect(page.get_by_text('2 de 1024 ejemplos locales', exact=False)).to_be_visible()
+        [record] = exported()
+        assert record == {**first_notice, 'label': 'uncertain'}, record
+        assert len(record['db']) == record['frames'] * record['bins']
         assert record['candidate']['detectorVersion'] == 2
         assert record['candidate']['hz'] == record['frequencyHz']
         assert record['firstBin'] <= record['centerBin'] < record['firstBin'] + record['bins']
@@ -277,6 +322,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert all(item['enbwHz'] > item['binHz'] > 0 and item['hop'] == 2048 for item in record['quality'])
         close()
         stop()
+        settings('Ejemplos espectrales')
+        page.get_by_role('button', name='Avisos recientes', exact=True).tap()
+        page.get_by_role('button', name=re.compile('Sin etiqueta$')).first.tap()
+        page.get_by_role('dialog').get_by_role('button', name='Feedback', exact=True).tap()
+        expect(page.locator('#notice')).to_have_text('Etiqueta guardada · Feedback')
         previous_requests = page.evaluate('window.captureRequests')
         settings('Entrada de audio')
         page.get_by_label('Señal de prueba digital').select_option('tone')
@@ -299,4 +349,4 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert not errors, errors
         assert not external, external
         browser.close()
-        print('chromium: channel 1, feedback, FFT changes, sensitivity, live color gestures, CAL import, +126 dB, stored archive, digital source, release and denied permission passed')
+        print('chromium: channel 1, feedback, FFT changes, sensitivity, live color gestures, CAL import, +126 dB, touch labelling, snapshot preservation and correction after reload, digital source, release and denied permission passed')

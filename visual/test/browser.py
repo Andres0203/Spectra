@@ -99,6 +99,33 @@ with sync_playwright() as p:
     expect(page.locator('.meter-value').first).to_have_text('—')
     page.locator('#demo').click()
     expect(page.locator('#signal')).to_contain_text('datos sintéticos')
+    expect(page.locator('.feedback-marker')).to_have_count(0)
+    assert page.evaluate("""async () => {
+      const { SpectralArchive } = await import('./src/live/dataset.js');
+      const factory = { open: (name, version) => indexedDB.open(name + '-browser-test', version) };
+      const original = {
+        sessionId: 'archive-fixture', label: 'uncertain', frequencyHz: 500, frames: 2, bins: 3,
+        db: [-50, -30, -52, -46, -28, -53], times: [-.042, 0], candidate: { id: 1, time: .4, hz: 500 },
+        analysis: { segment: 0 },
+      };
+      await new Promise((resolve, reject) => {
+        const request = factory.open('spectra-feedback-dataset-v1', 1);
+        request.onupgradeneeded = () => {
+          request.result.createObjectStore('examples', { keyPath: 'key', autoIncrement: true }).add(original);
+        };
+        request.onsuccess = () => { request.result.close(); resolve(); };
+        request.onerror = () => reject(request.error);
+      });
+      const archive = new SpectralArchive(factory);
+      const [{ event }] = await archive.recentNotices();
+      await archive.labelNotice(event, 'feedback');
+      const next = { ...event, id: 2, time: 1 };
+      const spectrum = { ...original, candidate: { id: next.id, time: next.time, hz: next.hz } };
+      await Promise.all([archive.labelNotice(next, 'feedback', spectrum), archive.labelNotice(next, 'non-feedback', spectrum)]);
+      const { examples } = JSON.parse(await archive.export());
+      return examples.length === 2 && examples[0].id === 1 && examples[0].label === 'feedback' &&
+        examples[1].label === 'non-feedback' && examples.every(item => JSON.stringify(item.db) === JSON.stringify(original.db));
+    }"""), 'The migrated archive must retain the original spectrum and one record per warning'
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('#mode').tap()
     expect(page.locator('#compact')).to_be_visible()
