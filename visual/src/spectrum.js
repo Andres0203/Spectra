@@ -20,8 +20,7 @@ function smoothingKernel(frequencies, width) {
   });
 }
 
-export function displaySpectrum(frame, analysis, cache) {
-  const raw = frame.spectrum;
+export function displaySpectrum(frame, analysis, cache, raw = frame.spectrum) {
   const { smoothing = 'Off' } = analysis;
   if (cache.frequencies !== frame.frequencies) {
     cache.frequencies = frame.frequencies;

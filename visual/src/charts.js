@@ -251,7 +251,8 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   } else if (module.type === 'rta' && frame.spectrum?.length) {
     const bands = bandMode(analysis.mode);
     const data = analysis.mode === 'psd' && frame.psd ? frame.psd : frame.spectrum;
-    const trace = bands && !demo ? null : displaySpectrum({ ...frame, spectrum: data }, analysis, cache.rta ??= {});
+    const traces = cache.rta ??= {};
+    const trace = bands && !demo ? null : displaySpectrum(frame, analysis, traces[analysis.mode] ??= {}, data);
     let bandLevel;
     if (bands) bandLevel = drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance);
     else {

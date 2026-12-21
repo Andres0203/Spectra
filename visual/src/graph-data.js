@@ -20,7 +20,7 @@ export function targetTraces(frame, curve, cache,
   if (frame.status === 'demo' && !curve) {
     return {
       reference: smoothLevels(frame.reference, frame.frequencies, smoothTarget ? smoothing : 'Off', cache.referenceAverage ??= {}),
-      response: displaySpectrum({ ...frame, spectrum: frame.response }, { averageSeconds, smoothing }, cache.measured ??= {}),
+      response: displaySpectrum(frame, { averageSeconds, smoothing }, cache.measured ??= {}, frame.response),
     };
   }
   if (cache.curve !== curve || cache.targetFrequencies !== frame.frequencies) {
@@ -35,11 +35,11 @@ export function targetTraces(frame, curve, cache,
   const reference = smoothLevels(cache.target, frame.frequencies, smoothTarget ? smoothing : 'Off', cache.referenceAverage ??= {});
   if (frame.status === 'demo') {
     return { reference,
-      response: displaySpectrum({ ...frame, spectrum: frame.response }, { averageSeconds, smoothing }, cache.measured ??= {}) };
+      response: displaySpectrum(frame, { averageSeconds, smoothing }, cache.measured ??= {}, frame.response) };
   }
   if (cache.levelFrame !== frame || cache.seconds !== averageSeconds || cache.signalFloor !== signalFloor ||
       cache.levelCurve !== curve || cache.smoothing !== smoothing || cache.reference !== reference) {
-    const levels = displaySpectrum(frame.psd ? { ...frame, spectrum: frame.psd } : frame, { averageSeconds, smoothing }, cache.measured ??= {});
+    const levels = displaySpectrum(frame, { averageSeconds, smoothing }, cache.measured ??= {}, frame.psd);
     // Qualify signal using the unsmoothed temporal trace. Interpolated neighbours
     // must not turn a narrow source or a silence floor into a broadband reference.
     const qualified = cache.measured.temporal;
