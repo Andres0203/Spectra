@@ -1,0 +1,583 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spectra Lab Result v0.1.0",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "architecture",
+    "sessionId",
+    "protocol",
+    "software",
+    "environment",
+    "captureSource",
+    "configuration",
+    "processing",
+    "timing",
+    "integrity",
+    "levels",
+    "events",
+    "testResults",
+    "limitations",
+    "platformDiagnostics"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.1.0"
+    },
+    "architecture": {
+      "enum": [
+        "ARCH-WEB",
+        "ARCH-NATIVE",
+        "ARCH-HYBRID"
+      ]
+    },
+    "sessionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "protocol": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "LAB-01",
+          "LAB-02"
+        ]
+      }
+    },
+    "software": {
+      "type": "object",
+      "required": [
+        "version",
+        "commit",
+        "revisionState"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "revisionState": {
+          "enum": [
+            "unknown",
+            "clean",
+            "dirty"
+          ]
+        }
+      }
+    },
+    "environment": {
+      "type": "object"
+    },
+    "captureSource": {
+      "type": "object",
+      "required": [
+        "kind",
+        "evidence"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "required": [
+        "segments"
+      ],
+      "properties": {
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "segmentId"
+            ],
+            "properties": {
+              "segmentId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "processing": {
+      "type": "object",
+      "required": [
+        "channelPolicy",
+        "amplitudeReference"
+      ],
+      "properties": {
+        "channelPolicy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amplitudeReference": {
+          "const": 1
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "required": [
+        "startedUtc",
+        "segments"
+      ],
+      "properties": {
+        "startedUtc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "segmentId",
+              "elapsedMonotonicSeconds"
+            ],
+            "properties": {
+              "segmentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "elapsedMonotonicSeconds": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "required": [
+        "segments",
+        "invalidIntervals",
+        "truncated"
+      ],
+      "properties": {
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "segmentId",
+              "state"
+            ],
+            "properties": {
+              "segmentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "$ref": "#/$defs/measurementState"
+              },
+              "validFrames": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pcmFrames": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "validDurationSeconds": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "invalidIntervals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/interval"
+          }
+        },
+        "truncated": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "levels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/level"
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    },
+    "testResults": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/test"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "platformDiagnostics": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "channelCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "datum": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "unsupported",
+            "not_applicable",
+            "invalid"
+          ]
+        },
+        "value": {}
+      }
+    },
+    "evidence": {
+      "type": "string",
+      "enum": [
+        "synthetic",
+        "simulated",
+        "physical"
+      ]
+    },
+    "measurementState": {
+      "type": "string",
+      "enum": [
+        "known",
+        "unknown",
+        "unsupported",
+        "not_applicable",
+        "invalid",
+        "silence"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "segmentId",
+        "sessionId",
+        "dateUtc",
+        "monotonicMs",
+        "type",
+        "severity",
+        "details"
+      ],
+      "properties": {
+        "segmentId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dateUtc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "monotonicMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "details": {
+          "type": "object"
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "required": [
+        "segmentId",
+        "criterion",
+        "status",
+        "evidence",
+        "details",
+        "dateUtc",
+        "monotonicMs"
+      ],
+      "properties": {
+        "segmentId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "criterion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCONCLUSO",
+            "BLOQUEADO"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "details": {
+          "type": "object"
+        },
+        "dateUtc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "monotonicMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "interval": {
+      "type": "object",
+      "required": [
+        "segmentId",
+        "startFrame",
+        "endFrame",
+        "state",
+        "reason"
+      ],
+      "properties": {
+        "segmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startFrame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "endFrame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "state": {
+          "const": "invalid"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coversEntireSegment": {
+          "type": "boolean"
+        }
+      }
+    },
+    "level": {
+      "type": "object",
+      "required": [
+        "segmentId",
+        "startFrame",
+        "endFrame",
+        "frames",
+        "state",
+        "rmsLinear",
+        "peakLinear",
+        "rmsDbfs",
+        "peakDbfs"
+      ],
+      "properties": {
+        "segmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startFrame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endFrame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/measurementState"
+        },
+        "rmsLinear": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "peakLinear": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "rmsDbfs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "peakDbfs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "silence"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "rmsLinear": {
+                "const": 0
+              },
+              "peakLinear": {
+                "const": 0
+              },
+              "rmsDbfs": {
+                "type": "null"
+              },
+              "peakDbfs": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "invalid",
+                  "unknown",
+                  "unsupported",
+                  "not_applicable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "rmsLinear": {
+                "type": "null"
+              },
+              "peakLinear": {
+                "type": "null"
+              },
+              "rmsDbfs": {
+                "type": "null"
+              },
+              "peakDbfs": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "known"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "rmsLinear": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "peakLinear": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "rmsDbfs": {
+                "type": "number"
+              },
+              "peakDbfs": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -39,3 +39,11 @@ La aprobación de las propuestas D07–D16 de la revisión de Claude se registra
 - D163: comparar tres prototipos mínimos: ARCH-WEB, ARCH-NATIVE y ARCH-HYBRID.
 
 La PWA ya no tiene preferencia automática: la elección depende de evidencia, coste e instalación. Se conserva el alcance FOH personal, sin doble canal, sin GitFlow completo ni compromiso de App Store. Se mantiene LAB-A como primera entrega autorizada; los comparadores nativos son experimentos separados, no sustituyen las cinco entregas aprobadas. Cuatro horas en primer plano siguen siendo el requisito. SPL absoluto continúa bloqueado hasta referencia calibrada. Fuentes externas del informe de Claude no verificadas independientemente; no se consideran resultados experimentales.
+
+## Spectra Lab · LAB-A / ARCH-WEB
+
+Con Node.js 24 LTS, ejecuta `npm run dev` desde la raíz para servir el prototipo y `npm run check && npm test` para verificarlo. La app registra captura mono mediante AudioWorklet, niveles digitales, continuidad y evidencia de LAB-01 y LAB-02.
+
+- [Protocolo físico y HTTPS para iPad](docs/lab-a-validation.md)
+- [Contrato y exportaciones](contracts/README.md)
+- [ADR experimental](docs/adr/0001-arch-web-experimental-capture.md)
