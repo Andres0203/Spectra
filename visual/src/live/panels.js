@@ -49,6 +49,7 @@ export class LivePanels {
         }]]);
         body.append(element('p', 'muted', 'Comprueba que estás usando el mismo micrófono y la misma ganancia antes de aplicar el perfil.'));
       }
+      this.appleGeneralControls(body, () => this.input());
       const diagnostics = live.diagnostics;
       if (diagnostics?.rateHz) {
         body.append(element('p', 'muted', [
@@ -77,6 +78,44 @@ export class LivePanels {
             dialogs.settings();
           } catch (error) { dialogs.notify(error.message); }
         }, live.active, 'primary'],
+      ]);
+    });
+  }
+
+  appleGeneralControls(body, reopen) {
+    const { live, dialogs } = this;
+    const pending = live.pendingAppleGeneral;
+    if (live.appleGeneralActive) {
+      body.append(element('p', 'muted', 'Apple General activo · SPL estimado; incertidumbre aún no determinada.'));
+      dialogs.actions(body, [['Retirar Apple General', () => {
+        if (live.clearAppleGeneral()) reopen();
+      }]]);
+    } else if (pending) {
+      body.append(element('p', 'muted', 'Respaldo provisional: confirma que utilizas el micrófono interno del iPhone o iPad. No sirve como calibración validada.'));
+      dialogs.actions(body, [['Usar Apple General (' + (pending.offset > 0 ? '+' : '') + pending.offset.toFixed(1) + ' dB) en esta captura', () => {
+        if (live.confirmAppleGeneral()) reopen();
+      }]]);
+    }
+  }
+
+  appleGeneral() {
+    const { live, dialogs } = this;
+    dialogs.show('Apple General', body => {
+      const offset = decimalWheel('Offset provisional (dB)', live.inputs.appleGeneralOffset, { min: -100, max: 200 });
+      const feedback = element('p', 'muted');
+      feedback.setAttribute('role', 'status');
+      body.append(element('p', 'muted', 'Perfil de respaldo para micrófonos internos de iPhone e iPad identificables. El valor inicial de +126 dB es provisional; falta caracterizar la variación entre dispositivos y el rango.'),
+        field('Offset provisional (dB)', offset.node),
+        element('p', 'muted', 'Solo se activa por confirmación en cada captura sin perfil individual coincidente. No aplica corrección frecuencial ni se utiliza con interfaces externas. Siempre muestra SPL estimado.'), feedback);
+      dialogs.actions(body, [
+        ['Volver', () => dialogs.calibration()],
+        ['Guardar', () => {
+          try {
+            if (!offset.valid()) throw new RangeError('Introduce un offset válido.');
+            live.setAppleGeneralOffset(offset.value);
+            dialogs.calibration();
+          } catch (error) { feedback.textContent = error.message; }
+        }, false, 'primary'],
       ]);
     });
   }

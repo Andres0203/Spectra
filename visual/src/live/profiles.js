@@ -3,6 +3,7 @@ import { metrics } from '../registry.js';
 import { createProfile, matchesProfile, parseCurve } from '../dsp/spectra-calibration.mjs';
 
 const key = 'spectra.visual.input.v1';
+export const defaultAppleGeneralOffset = 126;
 const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 100;
 const finiteIn = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
 
@@ -20,6 +21,7 @@ export function sourceIdentity(configuration, gain, deviceId = '') {
     defaultRoute: !deviceId,
     identified: Boolean(settings.deviceId && !['default', 'communications'].includes(settings.deviceId)),
     routeLabel: label,
+    automaticProcessingActive: processing.some(value => value === true),
   };
 }
 
@@ -52,6 +54,17 @@ export function matchingProfile(inputs, source) {
   return matches.find(profile => profile.id === inputs.selected) ?? (matches.length === 1 ? matches[0] : null);
 }
 
+// Conservative allowlist: a generic/default/USB/Bluetooth label is not proof of an Apple internal mic.
+// This is operator-confirmed, never a validated calibration or a frequency correction.
+export function appleGeneralCalibration(inputs, source) {
+  if (!source || inputs.selected === 'off' || source.automaticProcessingActive ||
+      inputs.profiles.some(profile => matchesProfile(profile, source))) return null;
+  const label = (source.routeLabel ?? '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
+  const internal = /^(?:(?:iphone|ipad)(?: built-in)? microphone|built-in (?:iphone|ipad) microphone|microfono (?:integrado )?(?:(?:del|de) )?(?:iphone|ipad))$/.test(label);
+  const offset = inputs.appleGeneralOffset ?? defaultAppleGeneralOffset;
+  return internal && finiteIn(offset, -100, 200) ? { status: 'estimated', offset, provenance: 'apple-general' } : null;
+}
+
 export function calibrationFor(profile, source) {
   if (!profile || !matchesProfile(profile, source) || profile.offset === null) return { status: 'unavailable' };
   if (!profile.checked || !source.knownUnprocessed) return { status: 'estimated', offset: profile.offset };
@@ -59,10 +72,11 @@ export function calibrationFor(profile, source) {
 }
 
 export function readInputs(storage) {
-  const fallback = { deviceId: '', gain: '', profiles: [], selected: '', fftSize: 8192 };
+  const fallback = { deviceId: '', gain: '', profiles: [], selected: '', fftSize: 8192, appleGeneralOffset: defaultAppleGeneralOffset };
   try {
     const data = JSON.parse(storage.getItem(key));
-    return { fftSize: [2048, 4096, 8192, 16384].includes(data.fftSize) ? data.fftSize : 8192, deviceId: typeof data.deviceId === 'string' ? data.deviceId : '', gain: validText(data.gain) ? data.gain : '',
+    return { appleGeneralOffset: finiteIn(data.appleGeneralOffset, -100, 200) ? data.appleGeneralOffset : defaultAppleGeneralOffset,
+      fftSize: [2048, 4096, 8192, 16384].includes(data.fftSize) ? data.fftSize : 8192, deviceId: typeof data.deviceId === 'string' ? data.deviceId : '', gain: validText(data.gain) ? data.gain : '',
       selected: typeof data.selected === 'string' ? data.selected : '',
       profiles: (Array.isArray(data.profiles) ? data.profiles : []).slice(0, 24).flatMap(profile => {
         try {

@@ -418,7 +418,8 @@ export class Dialogs {
       if (pending) this.actions(body, [['Confirmar ' + pending.name + ' para esta captura', () => {
         if (this.live.confirmInputProfile()) this.calibration();
       }]]);
-      const offset = this.live.profile?.offset;
+      this.livePanels.appleGeneralControls(body, () => this.calibration());
+      const offset = this.live.appleGeneralActive ? this.live.run.calibration.offset : this.live.profile?.offset;
       body.append(element('p', '', status === 'valid' ? 'Perfil con verificación física registrada' :
         status === 'estimated' ? 'SPL estimado' : 'Sin calibración SPL'),
         element('p', 'muted', Number.isFinite(offset) ? 'Offset guardado: ' +
@@ -431,7 +432,7 @@ export class Dialogs {
         ['Cancel', () => this.calibration()],
         ['Apply · guardar borrador', () => { stored.reference = reference; this.commit(); this.calibration(); }, false, 'primary'],
       ] : [['Volver', () => this.settings()], ['Edit', () => this.calibration(true)],
-        ['Perfil y offset', () => this.livePanels.profile()]]);
+        ['Perfil y offset', () => this.livePanels.profile()], ['Apple General', () => this.livePanels.appleGeneral()]]);
     });
   }
 }

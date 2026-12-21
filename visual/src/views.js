@@ -381,7 +381,7 @@ export class Views {
     const reading = meterReading(frame, metric, integration);
     const demo = frame.status === 'demo';
     const relative = demo ? Math.round(demoMeterLevel(Math.floor(frame.timeMs / 100) / 10, metric)) : null;
-    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, reading, relative]);
+    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, frame.calibration?.provenance, reading, relative]);
     if (key === visual.key) return;
     visual.key = key;
     const min = reading?.unit === 'dBFS' ? -90 : lower;
@@ -392,7 +392,7 @@ export class Views {
       ? (frame.status === 'invalid' ? frameLabels.invalid :
         frame.calibration?.status === 'valid' ? 'Sin datos SPL' : 'Sin calibración SPL')
       : [metric, metrics[metric].integration ? (integration === 'session' ? 'Sesión' : integration + ' s') : metrics[metric].time,
-        reading.warming ? 'Integración parcial' : null].filter(Boolean).join(' · ');
+        reading.warming ? 'Integración parcial' : null, frame.calibration?.provenance === 'apple-general' ? 'Apple General' : null].filter(Boolean).join(' · ');
     visual.bar.style.width = demo ? (relative + 35) * 4 + '%' :
       reading ? clamp((reading.value - min) / (max - min), 0, 1) * 100 + '%' : '0%';
     visual.demo.hidden = !demo;

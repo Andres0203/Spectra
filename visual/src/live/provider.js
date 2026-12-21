@@ -3,7 +3,7 @@ import { Capture, devices } from '../capture/capture.js';
 import { matchesProfile } from '../dsp/spectra-calibration.mjs';
 import { noSignal } from '../providers.js';
 import { SpectralArchive } from './dataset.js';
-import { calibrationFor, matchingProfile, readInputs, saveInputs, sourceIdentity } from './profiles.js';
+import { appleGeneralCalibration, calibrationFor, matchingProfile, readInputs, saveInputs, sourceIdentity } from './profiles.js';
 
 // The worklet feeds the worker directly. The UI receives bounded display frames and diagnostics.
 export class LiveProvider {
@@ -57,8 +57,8 @@ export class LiveProvider {
 
   get pendingInputProfile() {
     const source = this.run?.source;
-    const selected = this.inputs.profiles.find(profile => profile.id === this.inputs.selected);
-    return source && !source.identified && !this.run.profile && selected && matchesProfile(selected, source) ? selected : null;
+    return source && !source.identified && !this.run.profile && this.run.phase !== 'stopping'
+      ? matchingProfile(this.inputs, { ...source, identified: true }) : null;
   }
 
   confirmInputProfile() {
@@ -66,6 +66,43 @@ export class LiveProvider {
     if (!profile) return false;
     this.applyProfile(profile);
     return true;
+  }
+
+  get appleGeneralActive() { return this.run?.calibration?.provenance === 'apple-general'; }
+
+  get pendingAppleGeneral() {
+    const run = this.run;
+    return run?.phase === 'running' && !run.profile && !this.appleGeneralActive
+      ? appleGeneralCalibration(this.inputs, run.source) : null;
+  }
+
+  updateCalibration(calibration) {
+    this.run.calibration = calibration;
+    if (this.frame.status === 'real') this.frame = { ...this.frame, calibration };
+    this.changed();
+  }
+
+  confirmAppleGeneral() {
+    const calibration = this.pendingAppleGeneral;
+    if (!calibration) return false;
+    this.updateCalibration(calibration);
+    return true;
+  }
+
+  clearAppleGeneral() {
+    if (!this.appleGeneralActive || this.run.phase === 'stopping') return false;
+    this.updateCalibration({ status: 'unavailable' });
+    return true;
+  }
+
+  setAppleGeneralOffset(offset) {
+    if (!Number.isFinite(offset) || offset < -100 || offset > 200) throw new RangeError('Offset fuera de rango.');
+    const inputs = { ...this.inputs, appleGeneralOffset: Math.round(offset * 10) / 10 };
+    saveInputs(this.storage, inputs);
+    this.inputs = inputs;
+    if (this.appleGeneralActive && this.run.phase !== 'stopping') {
+      this.updateCalibration(appleGeneralCalibration(inputs, this.run.source) ?? { status: 'unavailable' });
+    } else this.changed();
   }
 
   applyProfile(profile) {
@@ -150,7 +187,7 @@ export class LiveProvider {
       },
       event: (_id, name, detail) => {
         if (name === 'start-error') run.error = detail.message;
-        if (name === 'device-change' && run.source && !run.source.identified) {
+        if (name === 'device-change' && run.source && (!run.source.identified || this.appleGeneralActive)) {
           void run.capture.stop('configuration-change');
         }
       },
