@@ -1,5 +1,6 @@
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
+import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { number, normalizeStops, paletteStops, palettes } from './gradient.js';
 
 export const metrics = {
@@ -13,7 +14,7 @@ export const metrics = {
 
 export const registry = {
   rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', peakHold: false } },
-  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3 } },
+  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '' } },
   spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -75, ceiling: -15, threshold: -72, interpolation: 'smooth' } },
   persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12' } },
   diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12' } },
@@ -60,7 +61,13 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.resolution = pick(input.resolution, ['2048', '4096', '8192', '16384'], defaults.resolution);
     analysis.averaging = Math.round(number(input.averaging, defaults.averaging, 1, 32));
   }
-  if (type === 'target') analysis.tolerance = number(input.tolerance, defaults.tolerance, .5, 12);
+  if (type === 'target') {
+    analysis.tolerance = number(input.tolerance, defaults.tolerance, .5, 12);
+    if (typeof input.targetCurve === 'string' && input.targetCurve.trim() && input.targetCurve.length <= 16000) {
+      try { parseCurve(input.targetCurve); analysis.targetCurve = input.targetCurve.trim(); }
+      catch { /* An invalid stored curve leaves the module waiting for a reference. */ }
+    }
+  }
   if ('seconds' in defaults) analysis.seconds = pick(input.seconds, ['6', '12', '30', '60'], defaults.seconds);
   if (type === 'spectrogram') {
     analysis.floor = number(input.floor, defaults.floor, -130, -10);

@@ -1,5 +1,6 @@
 import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
+import { graphReference } from './graph-data.js';
 import { chartBox, drawChart, frequencyLabel } from './charts.js';
 import { clamp, cssGradient } from './gradient.js';
 import { demoMeterLevel, frameLabels, meterReading, noSignal, sourceFrame } from './providers.js';
@@ -263,33 +264,48 @@ export class Views {
       const view = this.views.get(module.id);
       if (!view?.visible || (max && module.id !== max)) continue;
       const frozen = this.frozen.get(module.id);
-      const displayed = frozen?.frame ?? frame;
+      let displayed = frozen?.frame ?? frame;
+      if (frozen && displayed.status === 'real' && frame.status === 'real' &&
+          (module.type === 'meter' || module.type === 'history') && displayed.calibration !== frame.calibration) {
+        displayed = frozen.frame = { ...displayed, calibration: frame.calibration };
+      }
       const scrolling = !frozen && module.type === 'spectrogram' && module.config.analysis.mode !== 'radial' && displayed.history?.length > 0;
       if (!view.dirty && displayed === view.frame && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
       if (module.type === 'spectrogram') {
-        view.unit.textContent = this.unit(module) + (displayed.status === 'real' ? ' · dBFS/Hz' : '');
+        view.unit.textContent = this.unit(module, displayed);
       }
       if (view.meter) this.paintMeter(view.meter, module, displayed);
-      else if (module.type === 'history') view.unit.textContent = displayed.status === 'demo' ? 'Tiempo · dB relativos' : 'Tiempo · SPL';
+      else if (module.type === 'history') {
+        const { metric, integration } = module.config.analysis;
+        const reading = meterReading(displayed, metric, integration);
+        const unit = displayed.status === 'demo' ? 'dB relativos' :
+          reading?.unit ?? (Number.isFinite(displayed.calibration?.offset) ? 'dB SPL estimado' : 'dBFS');
+        view.unit.textContent = 'Tiempo · ' + unit + (reading?.warming ? ' · Parcial' : '');
+      }
       if (!view.meter) {
         drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
-        view.note.textContent = displayed.status === 'demo' ? 'Demo' :
+        const reference = graphReference(module, displayed);
+        view.note.classList.toggle('reference-needed', Boolean(reference));
+        if (reference) view.canvas.setAttribute('aria-description', reference);
+        else view.canvas.removeAttribute('aria-description');
+        view.note.textContent = reference || (displayed.status === 'demo' ? 'Demo' :
           displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback && displayed.feedback?.length
-            ? 'Posible feedback' : '';
+            ? 'Posible feedback' : '');
       }
     }
     if (this.provider !== noSignal) this.schedule();
   }
 
-  unit(module) {
+  unit(module, frame) {
     const mode = module.config.analysis.mode;
     if (module.type === 'spectrogram') {
-      if (mode === 'radial') return 'Hz angular · Actual al exterior';
       if (mode === 'difference') return 'Hz · Diferencia ±12 dB';
-      if (mode === 'feedback') return 'Hz · Intensidad sintética';
-      return mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
+      if (mode === 'feedback') return frame?.status === 'demo' ? 'Hz · Intensidad sintética' : 'Hz · Candidatos de feedback';
+      const axes = mode === 'radial' ? 'Hz angular · Actual al exterior' :
+        mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
+      return axes + (frame?.status === 'real' ? ' · dBFS/Hz' : '');
     }
     if (module.type === 'diagnostics') return { stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos', drift: 'Hz · Δ dB respecto al inicio' }[mode];
     if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel';

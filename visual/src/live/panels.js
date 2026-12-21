@@ -1,4 +1,4 @@
-import { button, element, field, numeric, select } from '../ui.js';
+import { button, decimalWheel, element, field, numeric, select } from '../ui.js';
 import { metrics } from '../registry.js';
 import { inputProfile } from './profiles.js';
 
@@ -55,16 +55,24 @@ export class LivePanels {
 
   profile() {
     const { live, dialogs } = this;
-    const source = live.run?.source;
-    if (!source?.sourceId || !source.gainId) {
-      dialogs.notify('Configura el identificador de ganancia y conecta una entrada que reporte su identidad.');
+    const source = live.profileSource;
+    if (!source) {
+      dialogs.show('Perfil y offset SPL', body => {
+        body.append(element('p', '', 'Inicia una captura una vez para vincular el offset con la entrada activa.'));
+        dialogs.actions(body, [['Volver', () => dialogs.calibration()]]);
+      });
       return;
     }
     const prior = live.profile?.sourceId === source.sourceId && live.profile.gainId === source.gainId &&
       live.profile.sampleRate === source.sampleRate ? live.profile : null;
     dialogs.show('Perfil y offset SPL', body => {
-      const name = textInput(prior?.name ?? 'Entrada principal');
-      const offset = numeric('number', prior?.offset ?? '', () => {}, { min: -100, max: 200, step: .01 });
+      const name = textInput(prior?.name ?? (live.inputs.deviceId ? 'Entrada seleccionada' : 'Micrófono interno'));
+      const offset = decimalWheel('Offset (dB)', prior?.offset, { min: -100, max: 200 });
+      offset.input.id = 'live-offset';
+      const offsetField = element('div', 'field');
+      const offsetLabel = element('label', '', 'Offset (dB)');
+      offsetLabel.htmlFor = offset.input.id;
+      offsetField.append(offsetLabel, offset.node);
       const reference = numeric('number', dialogs.workspace.data.calibrationDraft.reference, () => {}, { min: 50, max: 140, step: .1 });
       const curve = Object.assign(element('textarea'), {
         rows: 3, maxLength: 16000, value: prior?.curve.map(point => point.join(' ')).join('\n') ?? '',
@@ -74,7 +82,7 @@ export class LivePanels {
       const verifiedMetric = select(Object.keys(metrics), prior?.checked?.metric ?? 'LAeq', () => {});
       const lower = numeric('number', prior?.checked?.lower ?? '', () => {}, { min: 50, max: 139, step: .1 });
       const upper = numeric('number', prior?.checked?.upper ?? '', () => {}, { min: 51, max: 140, step: .1 });
-      const saveNote = element('p', 'muted', 'La curva corrige el espectro. El sonómetro usa la ponderación temporal y el offset. El perfil se aplica al reiniciar la captura.');
+      const saveNote = element('p', 'muted', 'La curva corrige el espectro. El sonómetro usa la ponderación temporal y el offset. El offset se aplica al guardar. Los cambios de curva se aplican al reiniciar la captura.');
       const feedback = element('p', 'muted');
       feedback.setAttribute('role', 'status');
       const measureButton = button('Medir referencia durante 1 s', async () => {
@@ -82,14 +90,18 @@ export class LivePanels {
         feedback.textContent = 'Midiendo la referencia…';
         try {
           const value = await live.measure(reference.valueAsNumber);
-          offset.value = value.toFixed(2);
+          offset.set(value);
           evidence.value = lower.value = upper.value = '';
           feedback.textContent = 'Offset estimado a partir de la referencia.';
         } catch (error) { feedback.textContent = error.message; }
         finally { measureButton.disabled = false; }
       });
+      measureButton.disabled = live.sample().status !== 'real';
+      if (source.defaultRoute || source.sourceId.startsWith('["system-input"')) {
+        body.append(element('p', 'muted', 'El navegador no identifica físicamente esta entrada. Aplica este perfil solo si estás usando el mismo micrófono interno.'));
+      }
       body.append(field('Nombre', name), field('Referencia acústica (dB SPL)', reference), measureButton,
-        field('Offset (dB)', offset), field('Curva de corrección', curve), saveNote,
+        offsetField, field('Curva de corrección', curve), saveNote,
         element('p', 'muted', 'Introduce evidencia y rango solo si comparaste físicamente esta misma cadena con una referencia. Si dejas los tres campos vacíos, el SPL será estimado.'),
         field('Evidencia de validación física', evidence), field('Métrica verificada', verifiedMetric), field('Límite validado inferior (dB SPL)', lower),
         field('Límite validado superior (dB SPL)', upper), feedback);
@@ -97,21 +109,20 @@ export class LivePanels {
         ['Cancelar', () => dialogs.calibration()],
         ['Guardar perfil', () => {
           try {
-            if (live.run?.source !== source) throw new Error('La entrada cambió. Vuelve a abrir el perfil.');
-            if ((offset.value && !offset.checkValidity()) || !lower.checkValidity() || !upper.checkValidity()) {
+            if (live.profileSource !== source) throw new Error('La entrada cambió. Vuelve a abrir el perfil.');
+            if ((offset.input.value.trim() && !offset.valid()) || !lower.checkValidity() || !upper.checkValidity()) {
               throw new RangeError('Comprueba el offset y los límites.');
             }
-            const validPrior = prior?.checked && evidence.value.trim() === prior.checked.evidence;
-            if (validPrior && (offset.valueAsNumber !== prior.offset || verifiedMetric.value !== prior.checked.metric ||
-                lower.valueAsNumber !== prior.checked.lower || upper.valueAsNumber !== prior.checked.upper)) throw new Error('Actualiza la evidencia física tras cambiar el offset o deja los campos de validación vacíos.');
-            const checked = evidence.value || lower.value || upper.value ? {
+            const changedOffset = prior?.offset !== offset.value;
+            const sameEvidence = prior?.checked && evidence.value.trim() === prior.checked.evidence;
+            const checked = (evidence.value || lower.value || upper.value) && !(changedOffset && sameEvidence) ? {
               evidence: evidence.value, metric: verifiedMetric.value, lower: lower.valueAsNumber, upper: upper.valueAsNumber,
             } : null;
-            const record = { id: prior?.id ?? crypto.randomUUID(), ...inputProfile(source,
-              { name: name.value, offset: offset.value ? offset.valueAsNumber : null, curveText: curve.value, checked }) };
+            const record = { id: prior?.id ?? crypto.randomUUID(), ...inputProfile({ ...source, knownUnprocessed: source.knownUnprocessed ?? Boolean(prior?.checked && sameEvidence) },
+              { name: name.value, offset: offset.input.value.trim() ? offset.value : null, curveText: curve.value, checked }) };
             live.saveProfile(record);
             dialogs.calibration();
-            dialogs.notify('Perfil local guardado. Se aplicará al reiniciar la captura.');
+            dialogs.notify('Perfil local guardado.');
           } catch (error) { feedback.textContent = error.message; }
         }, false, 'primary'],
       ]);

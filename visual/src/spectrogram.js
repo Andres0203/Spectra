@@ -34,10 +34,19 @@ function modeRow(row, frame, offset, cache, analysis) {
     values = new Float32Array(row.length);
     for (const band of cache.bands) values.fill(bandMean(row, band.start, band.end), band.start, band.end);
   } else if (mode === 'difference') {
-    values = row.map((value, index) => value - frame.demoBaseline[index]);
+    const reference = frame.status === 'real' ? frame.spectralReference : frame.demoBaseline;
+    values = row.map((value, index) => value - reference[index]);
   } else if (mode === 'feedback') {
-    const time = (frame.historyEndMs - offset * frame.historyStepMs) / 1000;
-    values = frame.frequencies.map(hz => demoFeedbackStrength(hz, time));
+    if (frame.status === 'real') {
+      const candidates = frame.feedbackHistory.at(-1 - offset) ?? [];
+      values = frame.frequencies.map(hz => candidates.reduce((strength, candidate) => {
+        const distance = Math.log2(hz / candidate.hz) * 48;
+        return Math.max(strength, candidate.strength * Math.exp(-.5 * distance ** 2));
+      }, 0));
+    } else {
+      const time = (frame.historyEndMs - offset * frame.historyStepMs) / 1000;
+      values = frame.frequencies.map(hz => demoFeedbackStrength(hz, time));
+    }
   }
   cache.derived.set(row, values);
   return values;
@@ -85,7 +94,8 @@ export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, no
   const key = JSON.stringify([width, rows, appearance.stops, appearance.direction, appearance.interpolation, appearance.fill, analysis]);
   const surface = cache.surface ??= document.createElement('canvas');
   const buffer = surface.getContext('2d', { alpha: false });
-  const reset = key !== cache.key || frequencies !== cache.frequencies;
+  const reset = key !== cache.key || frequencies !== cache.frequencies ||
+    analysis.mode === 'difference' && cache.reference !== frame.spectralReference;
   if (reset) {
     surface.width = width;
     surface.height = rows;
@@ -95,6 +105,7 @@ export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, no
     cache.ramp = ramp(appearance);
     cache.key = key;
     cache.frequencies = frequencies;
+    cache.reference = frame.spectralReference;
     cache.line = buffer.createImageData(width, 1);
   }
   if (reset || history !== cache.history) {

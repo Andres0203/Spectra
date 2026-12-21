@@ -5,12 +5,19 @@ const key = 'spectra.visual.input.v1';
 const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 100;
 const finiteIn = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
 
-export function sourceIdentity(configuration, gain) {
+export function sourceIdentity(configuration, gain, deviceId = '') {
   const settings = configuration.track.settings.value ?? {};
   const processing = [settings.autoGainControl, settings.echoCancellation, settings.noiseSuppression];
-  return { sourceId: settings.deviceId || null, sampleRate: configuration.contextHz,
-    gainId: validText(gain) ? JSON.stringify([gain.trim(), settings.sampleRate ?? null, settings.channelCount ?? null, ...processing]) : null,
-    knownUnprocessed: processing.every(value => value === false) };
+  const reportedId = settings.deviceId || deviceId;
+  const label = configuration.track.label || '';
+  const reportedGain = validText(gain);
+  return {
+    sourceId: reportedId || JSON.stringify(['system-input', label, settings.groupId || '']),
+    sampleRate: configuration.contextHz,
+    gainId: JSON.stringify([reportedGain ? gain.trim() : null, settings.sampleRate ?? null, settings.channelCount ?? null, ...processing]),
+    knownUnprocessed: Boolean(settings.deviceId && reportedGain && processing.every(value => value === false)),
+    defaultRoute: !reportedId,
+  };
 }
 
 export function verification(record) {
@@ -33,8 +40,8 @@ export function inputProfile(source, { name, offset, curveText = '', checked = n
 
 export function calibrationFor(profile, source) {
   if (!profile || !matchesProfile(profile, source) || profile.offset === null) return { status: 'unavailable' };
-  if (!profile.checked || !source.knownUnprocessed) return { status: 'estimated' };
-  return { status: 'valid', ...profile.checked };
+  if (!profile.checked || !source.knownUnprocessed) return { status: 'estimated', offset: profile.offset };
+  return { status: 'valid', offset: profile.offset, ...profile.checked };
 }
 
 export function readInputs(storage) {

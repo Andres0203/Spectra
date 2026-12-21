@@ -203,3 +203,12 @@ input[type="color"] { width: 48px; padding: 2px !important; }
   fill: currentColor;
   filter: drop-shadow(0 0 4px rgb(0 191 239 / var(--splash-glow, 0)));
 }
+
+.decimal-wheel {
+  display: grid; width: min(132px, 100%); border: 1px solid var(--line); border-radius: 8px;
+  background: linear-gradient(180deg, rgb(var(--surface) / .35), rgb(var(--surface) / .85) 50%, rgb(var(--surface) / .35));
+  font: 14px 'DM Mono', monospace; font-variant-numeric: tabular-nums;
+}
+.decimal-wheel button { touch-action: none; min-height: 44px; color: var(--muted); font-size: 12px; }
+.decimal-wheel .decimal-centre { width: 100%; min-height: 44px; text-align: center; color: var(--action); }
+.graph-note.reference-needed { left: 16px; right: 49px; top: 50%; text-align: center; transform: translateY(-50%); }

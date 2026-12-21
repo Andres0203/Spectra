@@ -63,3 +63,70 @@ export function checkbox(value, change) {
   node.onchange = () => change(node.checked);
   return node;
 }
+
+// A decimal wheel with tappable steps and a directly editable centre value.
+export function decimalWheel(label, initial, { min, max }) {
+  const input = element('input', 'decimal-centre');
+  Object.assign(input, { type: 'text', inputMode: 'decimal', autocomplete: 'off', spellcheck: false });
+  input.setAttribute('role', 'spinbutton');
+  input.setAttribute('aria-label', label);
+  input.setAttribute('aria-valuemin', min);
+  input.setAttribute('aria-valuemax', max);
+  const get = () => {
+    const text = input.value.trim().replace(',', '.');
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) ? Number(text) : NaN;
+  };
+  const valid = () => Number.isFinite(get()) && get() >= min && get() <= max;
+  const format = value => (value > 0 ? '+' : '') + value.toFixed(1);
+  let drag = null, dragged = false;
+  const higher = button('', () => { if (!dragged) step(1); dragged = false; });
+  const lower = button('', () => { if (!dragged) step(-1); dragged = false; });
+  higher.setAttribute('aria-label', 'Subir 0,1 dB');
+  lower.setAttribute('aria-label', 'Bajar 0,1 dB');
+  const node = element('div', 'decimal-wheel');
+  node.append(higher, input, lower);
+  const rounded = value => Math.round(value * 10) / 10;
+  function refresh() {
+    const value = valid() ? rounded(get()) : 0;
+    higher.textContent = format(Math.min(max, rounded(value + .1)));
+    lower.textContent = format(Math.max(min, rounded(value - .1)));
+    if (valid()) input.setAttribute('aria-valuenow', String(value));
+    else input.removeAttribute('aria-valuenow');
+  }
+  function set(value) {
+    input.value = Number.isFinite(value) ? format(rounded(value)) : '';
+    refresh();
+  }
+  function step(direction) {
+    set(Math.max(min, Math.min(max, (valid() ? rounded(get()) : 0) + direction * .1)));
+  }
+  input.addEventListener('input', refresh);
+  input.addEventListener('blur', () => { if (valid()) set(get()); });
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    step(event.key === 'ArrowUp' ? 1 : -1);
+  });
+  node.addEventListener('wheel', event => {
+    if (!node.contains(document.activeElement) || !event.deltaY) return;
+    event.preventDefault();
+    step(event.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+  node.addEventListener('pointerdown', event => {
+    if (!(event.target === higher || event.target === lower)) return;
+    dragged = false;
+    drag = { id: event.pointerId, y: event.clientY };
+    event.target.setPointerCapture(event.pointerId);
+  });
+  node.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const steps = Math.trunc((drag.y - event.clientY) / 16);
+    if (!steps) return;
+    dragged = true;
+    drag.y -= steps * 16;
+    step(steps);
+  });
+  node.addEventListener('lostpointercapture', () => { drag = null; });
+  set(initial);
+  return { node, input, set, valid, get value() { return rounded(get()); } };
+}

@@ -14,6 +14,9 @@ export class LiveProvider {
     this.id = 0;
     this.epoch = 0;
     this.history = [];
+    this.spectrumHistory = [];
+    this.feedbackHistory = [];
+    this.meterHistory = [];
     this.historySlot = null;
     this.pending = new Map();
   }
@@ -28,6 +31,9 @@ export class LiveProvider {
   invalidate(reason) {
     this.epoch++;
     this.history = [];
+    this.spectrumHistory = [];
+    this.feedbackHistory = [];
+    this.meterHistory = [];
     this.historySlot = null;
     this.frame = { status: 'invalid', id: ++this.id, reason };
     this.rejectPending(reason);
@@ -45,8 +51,11 @@ export class LiveProvider {
     if (this.active) throw new Error('Detén la captura para modificar la entrada.');
     const inputs = { ...this.inputs, ...values };
     saveInputs(this.storage, inputs);
+    if (inputs.deviceId !== this.inputs.deviceId || inputs.gain !== this.inputs.gain) this.lastSource = null;
     this.inputs = inputs;
   }
+
+  get profileSource() { return this.run?.source ?? this.lastSource ?? this.profile; }
 
   saveProfile(profile) {
     const profiles = this.inputs.profiles.filter(item => item.id !== profile.id);
@@ -54,6 +63,20 @@ export class LiveProvider {
     const inputs = { ...this.inputs, profiles: [...profiles, profile], selected: profile.id };
     saveInputs(this.storage, inputs);
     this.inputs = inputs;
+    const run = this.run;
+    if (run?.source) {
+      run.calibration = calibrationFor(profile, run.source);
+      if (this.frame.status === 'real') this.frame = { ...this.frame, calibration: run.calibration };
+      this.changed();
+    }
+  }
+
+  spectralReference() {
+    if (this.frame.status !== 'real' || !this.frame.history?.length) return false;
+    this.frame = { ...this.frame, spectralReference: this.frame.history.at(-1) };
+    this.run.spectralReference = this.frame.spectralReference;
+    this.changed();
+    return true;
   }
 
   async start() {
@@ -69,10 +92,10 @@ export class LiveProvider {
     worker.onmessageerror = worker.onerror;
     run.capture = new Capture({ hooks: {
       ready: config => {
-        run.source = sourceIdentity(config, this.inputs.gain);
+        this.lastSource = run.source = sourceIdentity(config, this.inputs.gain, this.inputs.deviceId);
         const profile = this.profile && matchesProfile(this.profile, run.source) ? this.profile : null;
         run.calibration = calibrationFor(profile, run.source);
-        worker.postMessage({ type: 'init', options: { fs: config.contextHz, sessionId, source: run.source, profile },
+        worker.postMessage({ type: 'init', options: { fs: config.contextHz, sessionId, source: run.source, profile: profile && { ...profile, offset: null } },
           port: port2 }, [port2]);
       },
       report: (_id, data, _received, transport) => {
@@ -123,6 +146,9 @@ export class LiveProvider {
     run.worker.terminate();
     this.run = null;
     this.history = [];
+    this.spectrumHistory = [];
+    this.feedbackHistory = [];
+    this.meterHistory = [];
     this.historySlot = null;
     this.epoch++;
     this.frame = message ? { status: 'invalid', reason: message, id: ++this.id } : noSignal.sample();
@@ -145,7 +171,7 @@ export class LiveProvider {
       case 'ready':
         run.frequencies = Array.from(data.frequencies);
         run.historyStep = data.step * 2;
-        run.blank = new Float32Array(run.frequencies.length).fill(-120);
+        run.blank = new Float32Array(run.frequencies.length).fill(NaN);
         break;
       case 'frame': {
         run.worker.postMessage({ type: 'display-ack' });
@@ -157,11 +183,19 @@ export class LiveProvider {
           const missing = this.historySlot === null ? 0 : Math.max(0, slot - this.historySlot - 1);
           const blanks = Array(Math.min(missing, capacity - 1)).fill(run.blank);
           this.history = [...this.history, ...blanks, row].slice(-capacity);
+          this.spectrumHistory = [...this.spectrumHistory, ...blanks, values.spectrum].slice(-capacity);
+          this.feedbackHistory = [...this.feedbackHistory, ...blanks.map(() => null), values.feedback].slice(-capacity);
+          const meterSlot = Math.floor(timeMs / 250);
+          if (this.meterHistory.at(-1)?.slot !== meterSlot) {
+            this.meterHistory = [...this.meterHistory, { slot: meterSlot, timeMs, meters: values.meters }].slice(-241);
+          }
           this.historySlot = slot;
           this.historyEnd = this.lastFrame;
         }
         this.frame = { ...values, status: 'real', id: ++this.id, epoch: this.epoch, timeMs,
           historyEndMs: this.historyEnd, history: this.history, historyStepMs: run.historyStep,
+          spectrumHistory: this.spectrumHistory, feedbackHistory: this.feedbackHistory, meterHistory: this.meterHistory,
+          spectralReference: run.spectralReference,
           frequencies: run.frequencies, calibration: run.calibration,
         };
         break;

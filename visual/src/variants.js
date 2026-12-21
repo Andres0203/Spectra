@@ -29,7 +29,7 @@ export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, 
 
 export function drawDensity(ctx, box, frame, appearance, analysis, cache) {
   const columns = 96, rows = 58;
-  const samples = Math.min(frame.history?.length ?? 0, Number(analysis.seconds) * 12);
+  const samples = Math.min(frame.history?.length ?? 0, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
   if (!samples) return;
   const signature = JSON.stringify([analysis.seconds, appearance.stops, appearance.direction, appearance.interpolation, appearance.fill]);
   if (cache.densitySignature !== signature || cache.densityHistory !== frame.history) {
@@ -68,19 +68,26 @@ export function drawDensity(ctx, box, frame, appearance, analysis, cache) {
 
 export function diagnosticTrace(frame, analysis, cache) {
   if (analysis.mode === 'drift') {
-    const previous = frame.history.at(-Math.min(frame.history.length, Number(analysis.seconds) * 12));
+    const previous = frame.history.at(-Math.min(frame.history.length, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs)));
     return frame.spectrum.map((value, index) => value - previous[index]);
   }
   if (cache.history === frame.history && cache.seconds === analysis.seconds) return cache.trace;
-  const count = Math.min(frame.history.length, Number(analysis.seconds) * 12);
+  const count = Math.min(frame.history.length, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
   const step = Math.max(1, Math.ceil(count / 48));
   const samples = [];
   for (let offset = 1; offset <= count; offset += step) samples.push(frame.history.at(-offset));
   cache.history = frame.history;
   cache.seconds = analysis.seconds;
   cache.trace = frame.frequencies.map((_, index) => {
-    const mean = samples.reduce((sum, row) => sum + row[index], 0) / samples.length;
-    return Math.sqrt(samples.reduce((sum, row) => sum + (row[index] - mean) ** 2, 0) / samples.length);
+    let sum = 0, squares = 0, count = 0;
+    for (const row of samples) {
+      const value = row[index];
+      if (!Number.isFinite(value)) continue;
+      sum += value;
+      squares += value ** 2;
+      count++;
+    }
+    return count ? Math.sqrt(Math.max(0, squares / count - (sum / count) ** 2)) : NaN;
   });
   return cache.trace;
 }
@@ -91,6 +98,7 @@ export function drawBalance(ctx, box, frame, appearance, theme) {
   ctx.textAlign = 'center';
   for (const [index, [low, high, label]] of groups.entries()) {
     const from = frame.frequencies.findIndex(hz => hz >= low);
+    if (from < 0) continue;
     const end = frame.frequencies.findIndex(hz => hz >= high);
     const db = bandMean(frame.spectrum, from, end < 0 ? frame.frequencies.length : end);
     const height = clamp((db + 90) / 90, 0, 1) * Math.max(1, box.h - 26);

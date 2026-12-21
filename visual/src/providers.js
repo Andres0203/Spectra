@@ -86,8 +86,13 @@ export function meterReading(frame, metric, integration) {
     metric === 'LAF' ? result.fast : metric === 'LAS' ? result.slow : result.peak;
   if (!Number.isFinite(value)) return null;
   const warming = Boolean(rolling && !rolling.ready);
-  const { status, lower, upper, metric: verifiedMetric } = frame.calibration;
-  const unit = result.unit === 'dBFS' ? 'dBFS' :
-    status === 'valid' && metric === verifiedMetric && value >= lower && value <= upper && !warming ? 'dB SPL validado' : 'dB SPL estimado';
-  return { value, unit, warming };
+  const { status, offset, lower, upper, metric: verifiedMetric } = frame.calibration ?? {};
+  const relative = result.unit === 'dBFS';
+  const hasOffset = Number.isFinite(offset) && (status === 'estimated' || status === 'valid');
+  const calibrated = relative && hasOffset ? value + offset : value;
+  const unit = relative && !hasOffset ? 'dBFS' :
+    status === 'valid' && metric === verifiedMetric && calibrated >= lower && calibrated <= upper && !warming
+      ? 'dB SPL validado' : 'dB SPL estimado';
+  return { value: calibrated, unit, warming };
+
 }

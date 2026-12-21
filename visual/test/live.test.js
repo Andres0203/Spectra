@@ -3,6 +3,8 @@ import test from 'node:test';
 import { PCMBridge } from '../src/capture/pcm-bridge.js';
 import { LiveAnalysis } from '../src/live/analysis.js';
 import { calibrationFor, inputProfile, sourceIdentity } from '../src/live/profiles.js';
+import { graphReference, levelHistory, targetTraces } from '../src/graph-data.js';
+import { createInstance } from '../src/workspace.js';
 import { meterReading } from '../src/providers.js';
 
 const fs = 48000;
@@ -81,4 +83,41 @@ test('offset requires a clean second and displays calibrated units only for the 
     calibration: calibrationFor(calibrated, changed) }, 'LZeq', '1').unit, 'dBFS');
   assert.throws(() => inputProfile({ ...source, knownUnprocessed: false }, { name: 'Invalid', offset,
     checked: calibrated.checked }));
+});
+
+
+test('single-channel references are explicit and live traces use measured data', () => {
+  const target = createInstance('target');
+  const spectrogram = createInstance('spectrogram');
+  spectrogram.config.analysis.mode = 'difference';
+  const live = { status: 'real', frequencies: [20, 100, 1000, 20000], spectrum: [-5, -18, -27, -36] };
+  assert.match(graphReference(target, live), /curva objetivo/);
+  assert.match(graphReference(spectrogram, live), /referencia del canal 1/);
+  target.config.analysis.targetCurve = '100 -3\n1000 0\n20000 -5';
+  live.spectralReference = new Float32Array([-42, -23, -12, -30]);
+  assert.equal(graphReference(target, live), '');
+  assert.equal(graphReference(spectrogram, live), '');
+  const trace = targetTraces(live, target.config.analysis.targetCurve, {});
+  assert.deepEqual(trace.reference, [NaN, -3, 0, -5]);
+  assert.deepEqual(trace.response, [NaN, 0, -9, -18]);
+});
+
+test('manual offset applies to each weighted raw metric and to retained history', () => {
+  const chain = sourceIdentity({ contextHz: fs, track: { label: 'Micrófono interno', settings: { value: {} } } }, '');
+  const profile = inputProfile(chain, { name: 'Micrófono interno', offset: 126 });
+  const changed = sourceIdentity({ contextHz: fs, track: { label: 'USB', settings: { value: {} } } }, '');
+  assert.equal(calibrationFor(profile, changed).status, 'unavailable');
+  const { frame } = new LiveAnalysis({ fs, source: chain }).push(tone(0, fs), 0);
+  const uncalibrated = { ...frame, status: 'real', calibration: { status: 'unavailable' } };
+  const manual = { ...uncalibrated, calibration: calibrationFor(profile, chain) };
+  for (const metric of ['LAeq', 'LCeq', 'LZeq', 'LAF', 'LAS', 'LCpeak']) {
+    const raw = meterReading(uncalibrated, metric, '1');
+    const reading = meterReading(manual, metric, '1');
+    assert.equal(raw.unit, 'dBFS');
+    assert.equal(reading.unit, 'dB SPL estimado');
+    assert.ok(Math.abs(reading.value - raw.value - 126) < .0001);
+  }
+  const history = { ...manual, meterHistory: [{ timeMs: frame.timeMs - 250, meters: frame.meters }] };
+  const levels = levelHistory(history, { metric: 'LAF', integration: 'session', seconds: 6 });
+  assert.equal(levels[0].value, meterReading(manual, 'LAF', 'session').value);
 });

@@ -5,6 +5,7 @@ import { defaultAppearance, metrics, registry } from './registry.js';
 import { presets } from './workspace.js';
 import { button, checkbox, element, field, icon, numeric, select } from './ui.js';
 
+import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { LivePanels } from './live/panels.js';
 
 export class Dialogs {
@@ -243,8 +244,14 @@ export class Dialogs {
       update({ mode }); this.module(module.id, 'Analysis');
     })));
     if (analysis.mode === 'bands') body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => update({ bandWidth }))));
-    if (['difference', 'feedback', 'stability', 'balance', 'drift'].includes(analysis.mode)) {
-      body.append(element('p', 'muted', 'Visualización de datos sintéticos en Demo.'));
+    if (module.type === 'spectrogram' && analysis.mode === 'difference') {
+      body.append(element('p', 'muted', 'Compara la densidad actual con un espectro capturado del mismo canal 1. La referencia dura hasta detener la captura.'));
+      const status = element('p', 'muted', this.live.sample().spectralReference ? 'Referencia capturada.' : '');
+      status.setAttribute('role', 'status');
+      this.actions(body, [['Tomar espectro de referencia', () => {
+        status.textContent = this.live.spectralReference() ? 'Referencia capturada.' : 'Inicia una captura válida.';
+      }]]);
+      body.append(status);
     }
     if (module.type === 'rta') {
       body.append(field('Marcadores de posible feedback', checkbox(analysis.feedback, feedback => update({ feedback }))),
@@ -259,8 +266,24 @@ export class Dialogs {
         element('p', 'muted', 'Promedio de 1 frame: desactivado. El detector usa la FFT original antes del suavizado visual.'));
       if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
-    if (module.type === 'target') body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
-      tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })));
+    if (module.type === 'target') {
+      const curve = Object.assign(element('textarea'), { rows: 4, maxLength: 16000, value: analysis.targetCurve,
+        placeholder: '20 -6\n1000 0\n20000 -6' });
+      const status = element('p', 'muted');
+      status.setAttribute('role', 'status');
+      body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
+        tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })),
+        field('Curva objetivo (Hz y dB)', curve),
+        element('p', 'muted', 'Una frecuencia y un nivel por línea. Cada curva se compara respecto a su máximo dentro de las frecuencias cubiertas.'),
+        status);
+      this.actions(body, [['Guardar curva objetivo', () => {
+        try {
+          if (curve.value.trim()) parseCurve(curve.value);
+          update({ targetCurve: curve.value });
+          status.textContent = curve.value.trim() ? 'Curva guardada.' : 'Curva eliminada.';
+        } catch { status.textContent = 'Introduce al menos dos frecuencias distintas con niveles válidos.'; }
+      }]]);
+    }
     if (module.type === 'spectrogram') {
       const limit = (label, key, min, max) => field(label,
         numeric('number', analysis[key], value => {
@@ -373,9 +396,11 @@ export class Dialogs {
     const stored = this.workspace.data.calibrationDraft;
     this.show('Calibración SPL', body => {
       const status = this.live.sample().calibration?.status;
+      const offset = this.live.profile?.offset;
       body.append(element('p', '', status === 'valid' ? 'Perfil con verificación física registrada' :
         status === 'estimated' ? 'SPL estimado' : 'Sin calibración SPL'),
-        element('p', 'muted', 'Se requiere una cadena de captura conectada y una referencia acústica válida. La referencia preparada se guarda como borrador.'));
+        element('p', 'muted', Number.isFinite(offset) ? 'Offset guardado: ' +
+          (offset > 0 ? '+' : '') + offset.toFixed(1) + ' dB' : 'Introduce el offset manual en Perfil y offset.'));
       let reference = stored.reference;
       if (edit) body.append(field('Referencia del borrador (dB SPL)', numeric('number', reference, value => {
         reference = value;
@@ -384,7 +409,7 @@ export class Dialogs {
         ['Cancel', () => this.calibration()],
         ['Apply · guardar borrador', () => { stored.reference = reference; this.commit(); this.calibration(); }, false, 'primary'],
       ] : [['Volver', () => this.settings()], ['Edit', () => this.calibration(true)],
-        ['Perfil y offset', () => this.livePanels.profile(), this.live.sample().status !== 'real']]);
+        ['Perfil y offset', () => this.livePanels.profile()]]);
     });
   }
 }

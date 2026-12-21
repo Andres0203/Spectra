@@ -1,7 +1,6 @@
 """End-to-end live pipeline with a known stereo stream, without a physical microphone."""
 import json
 import os
-import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,9 +27,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
                 if not request.url.startswith((url, 'blob:', 'data:')) else None)
         page.add_init_script("""(() => {
           const media = navigator.mediaDevices;
-          const settings = { deviceId: 'fixture-stereo', sampleRate: 48000, channelCount: 2,
+          const settings = { sampleRate: 48000, channelCount: 2,
             autoGainControl: false, echoCancellation: false, noiseSuppression: false };
-          media.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: settings.deviceId, label: 'Stereo fixture' }];
+          media.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fixture-stereo', label: 'Stereo fixture' }];
           media.getUserMedia = async () => {
             if (window.denyCapture) throw new DOMException('Fixture denied', 'NotAllowedError');
             const context = new AudioContext({ sampleRate: 48000 });
@@ -47,6 +46,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             channels.connect(destination);
             const track = destination.stream.getAudioTracks()[0];
             track.getSettings = () => settings;
+            Object.defineProperty(track, 'label', { value: 'Micrófono interno' });
             const stop = track.stop.bind(track);
             track.stop = () => {
               stop();
@@ -79,10 +79,6 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             page.wait_for_function("window.fixtureState === 'ended/closed'")
 
         page.goto(url)
-        settings('Entrada de audio')
-        page.get_by_label('Identificador de ganancia').fill('fixture 4')
-        page.get_by_role('button', name='Guardar', exact=True).click()
-        close()
         page.locator('#workspace-picker').click()
         page.get_by_role('button', name='Feedback', exact=True).click()
         begin()
@@ -103,17 +99,62 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         expect(page.get_by_text('1 de 1024 ejemplos locales', exact=False)).to_be_visible()
         close()
 
+        page.locator('#workspace-picker').click()
+        page.get_by_role('button', name='FOH Master', exact=True).click()
+        meters = page.locator('.meter-value')
+        expect(meters).to_have_count(3)
+        for meter in meters.all():
+            expect(meter).to_contain_text('dBFS')
+        raw = [float(meter.text_content().split()[0]) for meter in meters.all()]
         settings('Calibración SPL')
         page.get_by_role('button', name='Perfil y offset', exact=True).click()
-        page.get_by_role('button', name='Medir referencia durante 1 s').click()
-        offset = page.get_by_label('Offset (dB)')
-        expect(offset).to_have_value(re.compile(r'109\.0[0-9]|109\.1[0-9]'), timeout=7000)
+        offset = page.get_by_label('Offset (dB)', exact=True)
+        offset.fill('+125,9')
+        page.get_by_role('button', name='Subir 0,1 dB').click()
+        expect(offset).to_have_value('+126.0')
         page.get_by_role('button', name='Guardar perfil', exact=True).click()
+        expect(page.get_by_text('Offset guardado: +126.0 dB')).to_be_visible()
         close()
+        for index, meter in enumerate(meters.all()):
+            expect(meter).to_contain_text('dB SPL estimado')
+            value = float(meter.text_content().split()[0])
+            assert abs(value - raw[index] - 126) < .8, (value, raw)
+        expect(page.locator('#capture')).to_have_text('Detener')
         stop()
         page.reload()
         begin()
-        expect(page.locator('.meter-value').first).to_contain_text('dB SPL estimado', timeout=8000)
+        for meter in meters.all():
+            expect(meter).to_contain_text('dB SPL estimado')
+        settings('Calibración SPL')
+        expect(page.get_by_text('Offset guardado: +126.0 dB')).to_be_visible()
+        close()
+        def analysis(module_name):
+            page.get_by_role('button', name='Menú de ' + module_name, exact=True).click()
+            page.get_by_role('button', name='Analysis', exact=True).click()
+
+        target = page.locator('[data-type=target]')
+        expect(target.locator('.graph-note')).to_contain_text('Requiere una curva objetivo')
+        analysis('Target Curve')
+        page.get_by_label('Curva objetivo (Hz y dB)').fill('20 -6\n1000 0\n20000 -6')
+        page.get_by_role('button', name='Guardar curva objetivo').click()
+        close()
+        expect(target.locator('canvas')).not_to_have_attribute('aria-description', 'Requiere una curva objetivo (Hz y dB) · Analysis')
+
+        spectrogram = page.locator('[data-type=spectrogram]')
+        analysis('Spectrogram 2D')
+        page.get_by_label('Visualización').select_option('difference')
+        close()
+        expect(spectrogram.locator('.graph-note')).to_contain_text('espectro de referencia del canal 1')
+        analysis('Spectrogram 2D')
+        page.get_by_role('button', name='Tomar espectro de referencia', exact=True).click()
+        expect(page.get_by_text('Referencia capturada.')).to_be_visible()
+        close()
+        expect(spectrogram.locator('.graph-note')).to_be_empty()
+
+        page.locator('#workspace-picker').click()
+        page.get_by_role('button', name='SPL Monitor', exact=True).click()
+        expect(page.locator('[data-type=history] .graph-foot')).to_contain_text('dB SPL estimado')
+
         settings('Ejemplos espectrales')
         expect(page.get_by_text('1 de 1024 ejemplos locales', exact=False)).to_be_visible()
         with page.expect_download() as download:
@@ -130,4 +171,4 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert not errors, errors
         assert not external, external
         browser.close()
-        print('chromium: channel 1, feedback, levels, local calibration, archive after reload, capture release and denied permission passed')
+        print('chromium: channel 1, feedback, all meters shifted by +126 dB without restarting, stored offset, archive after reload, capture release and denied permission passed')

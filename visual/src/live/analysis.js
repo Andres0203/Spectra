@@ -81,7 +81,7 @@ export class LiveAnalysis {
     });
     return { gap, offset, referenceError, frame: { spectrum, row, timeMs: latest.time * 1000, meters,
       bands: this.bands,
-      feedback: latest.candidates.map(({ hz, level, status }) => ({ hz, level, severity: status === 'high' ? 'high' : 'warn' })),
+      feedback: latest.candidates.map(({ hz, level, status, score }) => ({ hz, level, strength: score / 100, severity: status === 'high' ? 'high' : 'warn' })),
     } };
   }
 

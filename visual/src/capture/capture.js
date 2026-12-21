@@ -31,7 +31,7 @@ export async function devices(media) {
 
 export function trackEvidence(track) {
   return {
-    state: track.readyState, muted: track.muted, enabled: track.enabled,
+    label: track.label, state: track.readyState, muted: track.muted, enabled: track.enabled,
     constraints: inspect(track, 'getConstraints'), settings: inspect(track, 'getSettings'),
     capabilities: inspect(track, 'getCapabilities'),
   };
