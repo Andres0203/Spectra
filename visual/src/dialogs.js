@@ -5,7 +5,7 @@ import { octaveSmoothing } from './spectrum.js';
 import { cssGradient, paletteStops } from './gradient.js';
 import { defaultAppearance, metrics, registry } from './registry.js';
 import { presets } from './workspace.js';
-import { button, checkbox, element, field, icon, numeric, select } from './ui.js';
+import { button, checkbox, decimalWheel, element, field, icon, numeric, select } from './ui.js';
 
 import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { LivePanels } from './live/panels.js';
@@ -248,25 +248,12 @@ export class Dialogs {
     const shift = displayShift(type, analysis, frame);
     const unit = spectrumUnit(kind);
     if ('averageSeconds' in analysis && analysis.mode !== 'feedback') {
-      body.append(field('Average (segundos; 0 = Off)', numeric('number', analysis.averageSeconds,
-        averageSeconds => update({ averageSeconds }), { min: 0, max: 10, step: .01 })));
+      body.append(field('Average (segundos; 0 = Off)', decimalWheel('Average (segundos; 0 = Off)', analysis.averageSeconds, {
+        min: 0, max: 10, digits: 2, signed: false, unit: 's', onChange: averageSeconds => update({ averageSeconds }),
+      }).node));
     }
     if ('smoothing' in analysis && kind && kind !== 'bands') {
       body.append(field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))));
-    }
-    if (module.type === 'diagnostics') {
-      body.append(field('Escala vertical', select([['auto', 'Automática'], ['manual', 'Manual']], analysis.rangeMode, rangeMode => {
-        update({ rangeMode }); this.module(module.id, 'Analysis');
-      })));
-    }
-    if ('minimum' in analysis && analysis.rangeMode !== 'auto') {
-      const scale = (label, key, min, max) => field(label,
-        numeric('number', analysis[key] + shift,
-          value => { update({ [key]: value - shift }); this.module(module.id, 'Analysis'); },
-          { min: min + shift, max: max + shift, step: 1 }));
-      body.append(scale('Escala mínima (dB)', 'minimum', module.type === 'diagnostics' && analysis.mode === 'stability' ? 0 : -150, analysis.maximum - 1),
-        scale('Escala máxima (dB)', 'maximum', analysis.minimum + 1, module.type === 'diagnostics' ? 120 : 30));
-
     }
     if (modes[module.type]) body.append(field('Visualización', select(modes[module.type], analysis.mode, mode => {
       const diff = { mode };
@@ -278,11 +265,6 @@ export class Dialogs {
       const mode = analysis.mode === 'bands' && value !== 'bands' ? 'vertical' : analysis.mode;
       update({ representation: value, mode }); this.module(module.id, 'Analysis');
     })));
-    if (kind) {
-      body.append(field('Sensibilidad visual (dB)', numeric('number', analysis.visualSensitivity,
-        visualSensitivity => { update({ visualSensitivity }); this.module(module.id, 'Analysis'); },
-        { min: -30, max: 60, step: 1 })));
-    }
     if (kind === 'bands') {
       body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => {
         update({ bandWidth }); this.module(module.id, 'Analysis');
@@ -341,20 +323,6 @@ export class Dialogs {
         } catch { status.textContent = 'Introduce al menos dos frecuencias distintas con niveles válidos.'; }
       }]]);
     }
-    if (module.type === 'spectrogram') {
-      const limit = (label, key, min, max) => field(label,
-        numeric('number', analysis[key] + shift, displayValue => {
-          const value = displayValue - shift;
-          const next = key === 'floor' && analysis.threshold === analysis.floor ? { floor: value, threshold: value } : { [key]: value };
-          update(next); this.module(module.id, 'Analysis');
-        }, { min: min + shift, max: max + shift, step: 1 }));
-      if (!['difference', 'feedback'].includes(analysis.mode)) body.append(limit(`Piso (${unit})`, 'floor', -120, analysis.ceiling - 1),
-        limit(`Techo (${unit})`, 'ceiling', analysis.floor + 1, 0),
-        limit(`Umbral de color (${unit})`, 'threshold', analysis.floor, analysis.ceiling));
-      body.append(
-        field('Interpolación visual', select([['smooth', 'Suave'], ['nearest', 'Por banda']], analysis.interpolation,
-          interpolation => update({ interpolation }))));
-    }
     if ('seconds' in analysis) body.append(field('Historial (s)', select(['6', '12', '30', '60'], analysis.seconds, seconds => update({ seconds }))));
     if (module.type === 'waterfall') body.append(field('Estilo del Waterfall', select(['Malla', 'Capas', 'Superficie'], analysis.style, style => update({ style }))));
     if ('metric' in analysis) {
@@ -369,6 +337,40 @@ export class Dialogs {
       body.append(field('Límite visual inferior', numeric('number', analysis.lower, lower => update({ lower }), { min: 20, max: 139 })),
         field('Límite visual superior', numeric('number', analysis.upper, upper => update({ upper }), { min: analysis.lower + 1, max: 140 })),
         element('p', 'muted', 'Sin perfil de sensibilidad se muestran dBFS. El SPL validado requiere evidencia física y rango verificado.'));
+    }
+    if (kind) body.append(element('h3', 'analysis-visual-heading', 'Controles visuales'));
+    if (kind) {
+      body.append(field('Sensibilidad visual (dB)', decimalWheel('Sensibilidad visual (dB)', analysis.visualSensitivity, {
+        min: -30, max: 60, increment: 1, digits: 0, onChange: visualSensitivity => { update({ visualSensitivity }); this.module(module.id, 'Analysis'); },
+      }).node));
+    }
+    if (module.type === 'diagnostics') {
+      body.append(field('Escala vertical', select([['auto', 'Automática'], ['manual', 'Manual']], analysis.rangeMode, rangeMode => {
+        update({ rangeMode }); this.module(module.id, 'Analysis');
+      })));
+    }
+    if ('minimum' in analysis && analysis.rangeMode !== 'auto') {
+      const scale = (label, key, min, max) => field(label,
+        numeric('number', analysis[key] + shift,
+          value => { update({ [key]: value - shift }); this.module(module.id, 'Analysis'); },
+          { min: min + shift, max: max + shift, step: 1 }));
+      body.append(scale('Escala mínima (dB)', 'minimum', module.type === 'diagnostics' && analysis.mode === 'stability' ? 0 : -150, analysis.maximum - 1),
+        scale('Escala máxima (dB)', 'maximum', analysis.minimum + 1, module.type === 'diagnostics' ? 120 : 30));
+
+    }
+    if (module.type === 'spectrogram') {
+      const limit = (label, key, min, max) => field(label,
+        numeric('number', analysis[key] + shift, displayValue => {
+          const value = displayValue - shift;
+          const next = key === 'floor' && analysis.threshold === analysis.floor ? { floor: value, threshold: value } : { [key]: value };
+          update(next); this.module(module.id, 'Analysis');
+        }, { min: min + shift, max: max + shift, step: 1 }));
+      if (!['difference', 'feedback'].includes(analysis.mode)) body.append(limit(`Piso (${unit})`, 'floor', -120, analysis.ceiling - 1),
+        limit(`Techo (${unit})`, 'ceiling', analysis.floor + 1, 0),
+        limit(`Umbral de color (${unit})`, 'threshold', analysis.floor, analysis.ceiling));
+      body.append(
+        field('Interpolación visual', select([['smooth', 'Suave'], ['nearest', 'Por banda']], analysis.interpolation,
+          interpolation => update({ interpolation }))));
     }
   }
 

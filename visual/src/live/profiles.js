@@ -47,7 +47,7 @@ export function verification(record) {
 }
 
 export function inputProfile(source, { name, offset, curveText = '', checked = null,
-  measurement = null, microphone = '', serial = '', orientation = '', chain = '', calibrationFile = null }) {
+  measurement = null, curveEnabled = true, microphone = '', serial = '', orientation = '', chain = '', calibrationFile = null }) {
   if (!validText(name)) throw new RangeError('Indica un nombre de perfil.');
   if (offset !== null && !finiteIn(offset, -100, 200)) throw new RangeError('Offset fuera de rango.');
   const check = verification(checked);
@@ -63,7 +63,7 @@ export function inputProfile(source, { name, offset, curveText = '', checked = n
     ? { referenceDb: measurement.referenceDb, weighting: measurement.weighting, mode: measurement.mode,
       ...(measurement.mode === 'calibrator' ? { toneHz: measurement.toneHz, toneShare: measurement.toneShare } : {}) }
     : null;
-  return { ...profile, ...(reference ? { measurement: reference } : {}), name: name.trim(), checked: check,
+  return { ...profile, ...(reference ? { measurement: reference } : {}), name: name.trim(), checked: check, curveEnabled: curveEnabled !== false,
     microphone: validText(microphone) ? microphone.trim() : '', serial: validText(serial) ? serial.trim() : '',
     orientation: validText(orientation) ? orientation.trim() : '', chain: validText(chain) ? chain.trim() : '',
     installationId: validText(source.installationId) ? source.installationId : null,
@@ -113,4 +113,9 @@ export function readInputs(storage) {
 
 export function saveInputs(storage, data) {
   storage.setItem(key, JSON.stringify(data));
+}
+
+// The file and its convention stay in the profile for later reactivation.
+export function spectralProfile(profile) {
+  return profile && { ...profile, offset: null, curve: profile.curveEnabled === false ? [] : profile.curve };
 }

@@ -109,9 +109,14 @@ export class Views {
         const limits = element('div', 'spectrogram-limits');
         view.limits = { node: limits };
         for (const [key, label] of [['floor', 'Intensidad mínima'], ['ceiling', 'Intensidad máxima']]) {
+          const rail = element('div', 'spectrogram-rail');
+          rail.dataset.limit = key;
+          const indicator = element('span', 'spectrogram-handle');
+          indicator.setAttribute('aria-hidden', 'true');
           const range = element('input');
           Object.assign(range, { type: 'range', min: -120, max: 0, step: 1 });
           range.setAttribute('aria-label', label);
+          range.setAttribute('aria-orientation', 'vertical');
           range.addEventListener('input', () => {
             const current = this.workspace.find(module.id);
             const next = { ...current.config.analysis };
@@ -126,10 +131,15 @@ export class Views {
             view.dirty = true;
             this.schedule();
           });
-          const dragTo = event => {
-            const { top, height } = range.getBoundingClientRect();
-            const fraction = clamp((event.clientY - top) / height, 0, 1);
-            range.value = String(Math.round(Number(range.max) + (range.min - range.max) * fraction));
+          let bounds, pendingY, animation;
+          const applyDrag = () => {
+            animation = null;
+            if (pendingY === undefined || !bounds?.height) return;
+            const fraction = clamp((pendingY - bounds.top) / bounds.height, 0, 1);
+            pendingY = undefined;
+            const value = String(Math.round(Number(range.max) + (range.min - range.max) * fraction));
+            if (range.value === value) return;
+            range.value = value;
             range.dispatchEvent(new Event('input'));
           };
           range.addEventListener('pointerdown', event => {
@@ -137,15 +147,25 @@ export class Views {
             event.preventDefault();
             range.focus({ preventScroll: true });
             range.setPointerCapture(event.pointerId);
-            dragTo(event);
+            bounds = rail.getBoundingClientRect();
+            pendingY = event.clientY;
+            applyDrag();
           });
           range.addEventListener('pointermove', event => {
-            if (range.hasPointerCapture(event.pointerId)) dragTo(event);
+            if (!range.hasPointerCapture(event.pointerId)) return;
+            pendingY = event.clientY;
+            animation ??= requestAnimationFrame(applyDrag);
           });
-          range.addEventListener('lostpointercapture', () => this.persist());
+          range.addEventListener('pointerup', event => { pendingY = event.clientY; });
+          range.addEventListener('lostpointercapture', () => {
+            if (animation != null) cancelAnimationFrame(animation);
+            applyDrag();
+            this.persist();
+          });
           range.addEventListener('change', () => this.persist());
           view.limits[key] = range;
-          limits.append(range);
+          rail.append(indicator, range);
+          limits.append(rail);
         }
         graph.append(limits);
       }
@@ -311,6 +331,7 @@ export class Views {
       slider.max = String(shift);
       slider.value = String(analysis[key] + shift);
       slider.setAttribute('aria-valuetext', slider.value + ' ' + unit);
+      slider.parentElement.style.setProperty('--position', (Number(slider.max) - Number(slider.value)) / 1.2 + '%');
     }
   }
 

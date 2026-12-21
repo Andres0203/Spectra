@@ -219,13 +219,28 @@ input[type="color"] { width: 48px; padding: 2px !important; }
 .graph-note.reference-needed { left: 16px; right: 49px; top: 50%; text-align: center; transform: translateY(-50%); }
 
 
+/* Keep native keyboard/VoiceOver semantics. The visible rails do not depend
+   on vertical range-input support in older iOS Safari. */
 .spectrogram-limits {
-  position: absolute; inset: 13px 3px 24px auto; display: flex; gap: 1px; z-index: 1;
+  position: absolute; inset: 13px 3px 24px auto; display: flex; z-index: 1;
 }
-.spectrogram-limits input {
-  writing-mode: vertical-lr; direction: rtl; width: 17px; min-width: 0; height: 100%;
-  margin: 0; padding: 0; touch-action: none; accent-color: var(--action);
+.spectrogram-rail { position: relative; width: 20px; color: var(--action); }
+.spectrogram-rail[data-limit="floor"] { color: var(--muted); }
+.spectrogram-rail::before {
+  content: ''; position: absolute; inset: 0 auto 0 50%; border-left: 1px solid var(--line);
 }
+.spectrogram-handle {
+  position: absolute; width: 15px; height: 9px; left: 50%; top: var(--position, 50%);
+  transform: translate(-50%, -50%); border: 1px solid currentColor; border-radius: 2px;
+  background: rgb(var(--float)); pointer-events: none;
+}
+.spectrogram-rail:focus-within .spectrogram-handle { outline: 2px solid var(--action); }
+.spectrogram-rail input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
+  margin: 0; padding: 0; touch-action: none; cursor: ns-resize;
+}
+.analysis-visual-heading { margin: 16px 0 4px; font-size: 14px; font-weight: 500; }
+.calibration-curve { display: block; width: 100%; height: auto; margin-block: 8px; }
 
 @media (max-width: 460px) {
   .toolbar { flex: 0 0 auto; min-height: 44px; flex-wrap: wrap; column-gap: 2px; }

@@ -1,4 +1,5 @@
-import { button, decimalWheel, element, field, numeric, select } from '../ui.js';
+import { parseCurve } from '../dsp/spectra-calibration.mjs';
+import { button, checkbox, decimalWheel, element, field, numeric, select } from '../ui.js';
 import { metrics } from '../registry.js';
 import { parseCalibrationFile } from './calibration-file.js';
 import { inputProfile, sameProfileRoute } from './profiles.js';
@@ -31,15 +32,27 @@ export class LivePanels {
       const controls = [picker, gainInput, profilePicker];
       for (const control of controls) control.disabled = live.active;
       body.append(field('Dispositivo', picker), field('Identificador de ganancia', gainInput), field('Perfil de entrada', profilePicker));
+      const available = element('p', 'muted');
+      available.setAttribute('role', 'status');
+      body.append(available);
       const populate = items => {
+        const selection = picker.value;
+        picker.replaceChildren(new Option('Entrada del sistema', ''));
+        if (selection && !items.some(item => item.deviceId === selection)) {
+          picker.append(new Option('Entrada guardada · sin verificar', selection));
+        }
         for (const { deviceId: id, label } of items) {
           if (!id) continue;
           const option = Array.from(picker.options).find(item => item.value === id);
           if (option) option.textContent = label ?? 'Entrada guardada';
           else picker.append(new Option(label ?? 'Entrada ' + picker.options.length, id));
         }
+        picker.value = selection;
+        const count = items.filter(item => item.deviceId && item.deviceId !== 'default').length;
+        available.textContent = count ? count + (count === 1 ? ' entrada identificada por el navegador.' : ' entradas identificadas por el navegador.') :
+          'Solo está disponible la selección del sistema. Consulta con permiso para actualizar la lista.';
       };
-      void live.listDevices().then(populate);
+      void live.listDevices().then(populate).catch(error => { available.textContent = error.message; });
       if (!live.active) {
         const grant = button('Consultar entradas con permiso', async () => {
           grant.disabled = true;
@@ -108,6 +121,7 @@ export class LivePanels {
         })[warning]).join(' · ')));
         const result = element('p', 'muted');
         result.setAttribute('role', 'status');
+        result.setAttribute('aria-label', 'Diagnóstico PCM');
         const audit = button('Comprobar PCM y subgraves', async () => {
           audit.disabled = true;
           result.textContent = 'Contrastando el cálculo FFT y la energía del PCM…';
@@ -224,6 +238,35 @@ export class LivePanels {
       const file = Object.assign(element('input'), { type: 'file', accept: '.cal,.txt,.csv' });
       let imported = prior?.calibrationFile ?? null;
       let readingFile = false;
+      const enableCurve = checkbox(prior?.curveEnabled !== false, () => {});
+      const plot = element('canvas', 'calibration-curve');
+      plot.width = 800;
+      plot.height = 220;
+      plot.setAttribute('role', 'img');
+      const preview = points => {
+        plot.hidden = !points?.length;
+        if (plot.hidden) return;
+        const ctx = plot.getContext('2d');
+        const [first, last] = [points[0][0], points.at(-1)[0]];
+        const extent = Math.max(3, ...points.map(([, gain]) => Math.abs(gain)));
+        const x = hz => 76 + 698 * Math.log(hz / first) / Math.log(last / first);
+        const y = db => 97 - 75 * db / extent;
+        const style = getComputedStyle(body);
+        ctx.clearRect(0, 0, 800, 220);
+        ctx.strokeStyle = style.getPropertyValue('--muted');
+        ctx.beginPath(); ctx.moveTo(76, y(0)); ctx.lineTo(774, y(0)); ctx.stroke();
+        ctx.fillStyle = style.getPropertyValue('--text');
+        ctx.font = '20px monospace';
+        for (const db of [extent, 0, -extent]) ctx.fillText(db.toFixed(1), 6, y(db) + 7);
+        ctx.fillText(first + ' Hz', 76, 209);
+        ctx.textAlign = 'right'; ctx.fillText(last + ' Hz', 774, 209); ctx.textAlign = 'left';
+        ctx.strokeStyle = style.getPropertyValue('--action');
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        points.forEach(([hz, db], i) => i ? ctx.lineTo(x(hz), y(db)) : ctx.moveTo(x(hz), y(db)));
+        ctx.stroke();
+        plot.setAttribute('aria-label', `Corrección de ${first} a ${last} Hz, escala ±${extent.toFixed(1)} dB`);
+      };
       const convention = select([['correction', 'Corrección aditiva (+dB suma)'],
         ['response', 'Respuesta medida (se invierte el signo)']], imported?.convention ?? 'correction', () => {
         if (imported) loadCalibration(imported.name, imported.text);
@@ -233,12 +276,14 @@ export class LivePanels {
         const parsed = parseCalibrationFile(filename, text, convention.value);
         imported = { name: parsed.name, text: parsed.text, convention: parsed.convention };
         curve.value = parsed.points.map(point => point.join(' ')).join('\n');
+        preview(parsed.points);
         fileStatus.textContent = 'Archivo asociado: ' + parsed.name + ' · ' + parsed.points.length + ' frecuencias';
       };
       curve.addEventListener('input', () => {
         imported = null;
         file.value = '';
         fileStatus.textContent = 'Curva manual.';
+        try { preview(parseCurve(curve.value)); } catch { plot.hidden = true; }
       });
       file.onchange = async () => {
         const choice = file.files?.[0];
@@ -274,14 +319,15 @@ export class LivePanels {
       });
       measureButton.disabled = live.sample().status !== 'real';
       if (source.defaultRoute || source.sourceId.startsWith('["system-input"')) {
-        body.append(element('p', 'muted', 'El navegador no identifica físicamente esta entrada. Aplica este perfil solo si estás usando el mismo micrófono interno.'));
+        body.append(element('p', 'muted', 'El navegador no identifica físicamente esta entrada. Confirma que el micrófono, la interfaz y la ganancia coinciden con el perfil.'));
       }
+      preview(prior?.curve);
       body.append(field('Nombre', name), field('Referencia acústica (dB SPL)', reference),
         field('Método de referencia', referenceMode), field('Ponderación de la referencia', weighting), measureButton,
         element('p', 'muted', 'Usa la misma ponderación que la referencia externa. Z abarca el PCM digital, incluidos DC e infrasonidos. Su límite superior es Nyquist. La medición conserva el PCM y no valida la respuesta acústica de la cadena.'),
         offsetField, field('Micrófono', microphone), field('Número de serie', serial), field('Orientación declarada', orientation),
         field('Cadena de ganancia', chain), field('Formato de valores del archivo', convention),
-        field('Importar CAL, TXT o CSV', file), fileStatus, field('Curva de corrección', curve), saveNote,
+        field('Importar CAL, TXT o CSV', file), fileStatus, field('Aplicar corrección espectral', enableCurve), plot, field('Curva de corrección', curve), saveNote,
         element('p', 'muted', 'Introduce evidencia y rango solo si comparaste físicamente esta misma cadena con una referencia. Si dejas los tres campos vacíos, el SPL será estimado.'),
         field('Evidencia de validación física', evidence), field('Métrica verificada', verifiedMetric), field('Límite validado inferior (dB SPL)', lower),
         field('Límite validado superior (dB SPL)', upper), feedback);
@@ -302,7 +348,7 @@ export class LivePanels {
             const record = { id: prior?.id ?? crypto.randomUUID(), ...inputProfile({ ...source, knownUnprocessed: source.knownUnprocessed ?? Boolean(prior?.checked && sameEvidence) },
               { name: name.value, offset: offset.input.value.trim() ? offset.value : null, curveText: curve.value, checked,
                 microphone: microphone.value, serial: serial.value, orientation: orientation.value,
-                chain: chain.value, calibrationFile: imported,
+                chain: chain.value, calibrationFile: imported, curveEnabled: enableCurve.checked,
                 measurement: offset.value === (measuredOffset ?? prior?.offset) ? measurement : null }) };
             live.saveProfile(record);
             dialogs.calibration();

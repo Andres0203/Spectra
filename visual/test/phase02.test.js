@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { LiveAnalysis, fftSizes } from '../src/live/analysis.js';
 import { parseCalibrationFile } from '../src/live/calibration-file.js';
-import { inputProfile, matchingProfile, readInputs, saveInputs } from '../src/live/profiles.js';
+import { inputProfile, matchingProfile, readInputs, saveInputs, spectralProfile } from '../src/live/profiles.js';
 import { averagedHistory, averageLevels } from '../src/spectrum.js';
 import { targetTraces } from '../src/graph-data.js';
 import { normalizeConfig } from '../src/registry.js';
@@ -111,4 +111,21 @@ test('CAL, TXT and CSV import preserve their source and do not apply offsets to 
   assert.equal(matchingProfile(recovered, input).offset, 126);
   assert.equal(matchingProfile(recovered, { ...input, identified: false }), null);
   assert.equal(matchingProfile(recovered, { ...input, sourceId: 'other' }), null);
+});
+
+
+test('bypassing a spectral calibration preserves the source file and SPL offset', () => {
+  const source = { sourceId: 'external', gainId: 'unity', sampleRate: 48000, identified: true };
+  const calibrationFile = { name: 'mic.cal', text: '20 -2\n1000 1', convention: 'correction' };
+  const profile = inputProfile(source, { name: 'Micrófono externo', calibrationFile, offset: 126, curveEnabled: false });
+  const values = new Map();
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+  saveInputs(storage, { profiles: [{ id: 'external', ...profile }] });
+  const [restored] = readInputs(storage).profiles;
+  assert.deepEqual(restored.calibrationFile, calibrationFile);
+  assert.equal(restored.offset, 126);
+  assert.equal(restored.curveEnabled, false);
+  assert.deepEqual(spectralProfile(restored).curve, []);
+  assert.deepEqual(spectralProfile({ ...restored, curveEnabled: true }).curve, [[20, -2], [1000, 1]]);
+  assert.equal(restored.offset, 126);
 });

@@ -31,7 +31,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
           const settings = { sampleRate: 48000, channelCount: 2,
             autoGainControl: false, echoCancellation: false, noiseSuppression: false };
           media.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fixture-stereo', label: 'Stereo fixture' }];
-          media.getUserMedia = async () => {
+          media.getUserMedia = async constraints => {
+            window.requestedAudio = constraints.audio;
             window.captureRequests = (window.captureRequests ?? 0) + 1;
             if (window.denyCapture) throw new DOMException('Fixture denied', 'NotAllowedError');
             const context = new AudioContext({ sampleRate: 48000 });
@@ -132,9 +133,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         settings('Entrada de audio')
         expect(page.get_by_text('Ganancia automática · solicitado: desactivado · reportado: desactivado')).to_be_visible()
         page.get_by_role('button', name='Comprobar PCM y subgraves').click()
-        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('DFT equivalente')
-        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('0.00 dB de diferencia')
-        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('Balance Parseval')
+        expect(page.get_by_role('dialog').get_by_role('status', name='Diagnóstico PCM')).to_contain_text('DFT equivalente')
+        expect(page.get_by_role('dialog').get_by_role('status', name='Diagnóstico PCM')).to_contain_text('0.00 dB de diferencia')
+        expect(page.get_by_role('dialog').get_by_role('status', name='Diagnóstico PCM')).to_contain_text('Balance Parseval')
         close()
 
         marker = page.get_by_role('button', name=re.compile(r'^Etiquetar aviso de (99[4-9]|100[0-6])\.\d Hz$')).first
@@ -180,6 +181,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             'name': 'fixture.cal', 'mimeType': 'text/plain', 'buffer': b'* fixture\n20 -2\n1000 1\n20000 0'
         })
         expect(page.get_by_text('Archivo asociado: fixture.cal · 3 frecuencias')).to_be_visible()
+        expect(page.get_by_role('img', name=re.compile('Corrección de 20 a 20000 Hz'))).to_be_visible()
+        page.get_by_label('Aplicar corrección espectral').uncheck()
         page.get_by_label('Orientación declarada').fill('Trasero')
         page.get_by_role('button', name='Guardar perfil', exact=True).click()
         expect(page.get_by_text('Offset guardado: +126.0 dB')).to_be_visible()
@@ -206,6 +209,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         page.get_by_role('button', name='Perfil y offset', exact=True).click()
         expect(page.get_by_text('Archivo asociado: fixture.cal')).to_be_visible()
         expect(page.get_by_label('Orientación declarada')).to_have_value('Trasero')
+        expect(page.get_by_label('Aplicar corrección espectral')).not_to_be_checked()
+        page.get_by_label('Aplicar corrección espectral').check()
+        page.get_by_role('button', name='Guardar perfil', exact=True).click()
         close()
         for meter in meters.all():
             expect(meter).to_contain_text('dB SPL estimado')
@@ -337,10 +343,17 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         page.wait_for_timeout(1500)
         settings('Entrada de audio')
         page.get_by_role('button', name='Comprobar PCM y subgraves').click()
-        result = page.get_by_role('dialog').get_by_role('status')
+        result = page.get_by_role('dialog').get_by_role('status', name='Diagnóstico PCM')
         expect(result).to_contain_text('Periodograma independiente Blackman/Goertzel')
         expect(result).to_contain_text('0–20 Hz')
         close()
+        stop()
+        settings('Entrada de audio')
+        page.get_by_label('Dispositivo').select_option('fixture-stereo')
+        page.get_by_role('button', name='Guardar', exact=True).click()
+        close()
+        begin()
+        assert page.evaluate('window.requestedAudio.deviceId.exact') == 'fixture-stereo'
         stop()
         page.evaluate('window.denyCapture = true')
         page.locator('#capture').click()

@@ -4,7 +4,7 @@ import { fftSizes } from './analysis.js';
 import { Capture, devices } from '../capture/capture.js';
 import { noSignal } from '../providers.js';
 import { noticeId, recentNoticeLimit, SpectralArchive } from './dataset.js';
-import { appleGeneralCalibration, calibrationFor, localInstallation, matchingProfile, readInputs, sameProfileRoute, saveInputs, sourceIdentity } from './profiles.js';
+import { appleGeneralCalibration, calibrationFor, localInstallation, matchingProfile, readInputs, sameProfileRoute, saveInputs, sourceIdentity, spectralProfile } from './profiles.js';
 
 // The worklet feeds the worker directly. The UI receives bounded display frames and diagnostics.
 export class LiveProvider {
@@ -136,10 +136,12 @@ export class LiveProvider {
   applyProfile(profile) {
     const run = this.run;
     if (!run?.source || run.source.digital || !sameProfileRoute(profile, run.source)) return;
-    const sameCurve = JSON.stringify(run.profile?.curve ?? []) === JSON.stringify(profile.curve);
+    const previous = spectralProfile(run.profile);
+    const next = spectralProfile(profile);
+    const sameCurve = JSON.stringify(previous?.curve ?? []) === JSON.stringify(next.curve);
     run.profile = profile;
     if (!sameCurve) {
-      run.worker.postMessage({ type: 'profile', profile: { ...profile, offset: null } });
+      run.worker.postMessage({ type: 'profile', profile: next });
     }
     this.updateCalibration(calibrationFor(profile, run.source));
   }
@@ -152,8 +154,10 @@ export class LiveProvider {
     try {
       if (permission && !this.active) stream = await media.getUserMedia({ audio: true, video: false });
       const list = (await devices(media)).value ?? [];
-      if (list.some(item => item.label)) this.reportedDevices = list;
-      return list.some(item => item.label) ? list : this.reportedDevices ?? list;
+      const knownLabels = new Map((this.reportedDevices ?? []).map(item => [item.deviceId, item.label]));
+      const available = list.map(item => ({ ...item, label: item.label || knownLabels.get(item.deviceId) || null }));
+      if (available.some(item => item.label)) this.reportedDevices = available;
+      return available;
     } finally {
       for (const track of stream?.getTracks() ?? []) track.stop();
     }
@@ -221,7 +225,7 @@ export class LiveProvider {
         }
         run.profile = profile;
         run.calibration = calibrationFor(profile, run.source);
-        worker.postMessage({ type: 'init', options: { fs: config.contextHz, fftSize: this.inputs.fftSize ?? 8192, sessionId, source: run.source, bandRequests: this.bandRequests ?? [], profile: profile && { ...profile, offset: null } },
+        worker.postMessage({ type: 'init', options: { fs: config.contextHz, fftSize: this.inputs.fftSize ?? 8192, sessionId, source: run.source, bandRequests: this.bandRequests ?? [], profile: spectralProfile(profile) },
           port: port2 }, [port2]);
       },
       report: (_id, data, _received, transport) => {

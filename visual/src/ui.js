@@ -65,7 +65,7 @@ export function checkbox(value, change) {
 }
 
 // A decimal wheel with tappable steps and a directly editable centre value.
-export function decimalWheel(label, initial, { min, max }) {
+export function decimalWheel(label, initial, { min, max, increment = .1, digits = 1, unit = 'dB', signed = true, onChange = () => {} }) {
   const input = element('input', 'decimal-centre');
   Object.assign(input, { type: 'text', inputMode: 'decimal', autocomplete: 'off', spellcheck: false });
   input.setAttribute('role', 'spinbutton');
@@ -77,19 +77,28 @@ export function decimalWheel(label, initial, { min, max }) {
     return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) ? Number(text) : NaN;
   };
   const valid = () => Number.isFinite(get()) && get() >= min && get() <= max;
-  const format = value => (value > 0 ? '+' : '') + value.toFixed(1);
+  const format = value => (signed && value > 0 ? '+' : '') + value.toFixed(digits);
   let drag = null, dragged = false;
-  const higher = button('', () => { if (!dragged) step(1); dragged = false; });
-  const lower = button('', () => { if (!dragged) step(-1); dragged = false; });
-  higher.setAttribute('aria-label', 'Subir 0,1 dB');
-  lower.setAttribute('aria-label', 'Bajar 0,1 dB');
+  const higher = button('', () => { if (!dragged) { step(1); commit(); } dragged = false; });
+  const lower = button('', () => { if (!dragged) { step(-1); commit(); } dragged = false; });
+  const stepLabel = increment.toLocaleString('es-ES') + ' ' + unit;
+  higher.setAttribute('aria-label', 'Subir ' + stepLabel);
+  lower.setAttribute('aria-label', 'Bajar ' + stepLabel);
   const node = element('div', 'decimal-wheel');
   node.append(higher, input, lower);
-  const rounded = value => Math.round(value * 10) / 10;
+  const rounded = value => Number(value.toFixed(digits));
+  let committed = initial;
+  function commit() {
+    if (!valid()) return;
+    const value = rounded(get());
+    if (value === committed) return;
+    committed = value;
+    onChange(value);
+  }
   function refresh() {
     const value = valid() ? rounded(get()) : 0;
-    higher.textContent = format(Math.min(max, rounded(value + .1)));
-    lower.textContent = format(Math.max(min, rounded(value - .1)));
+    higher.textContent = format(Math.min(max, rounded(value + increment)));
+    lower.textContent = format(Math.max(min, rounded(value - increment)));
     if (valid()) input.setAttribute('aria-valuenow', String(value));
     else input.removeAttribute('aria-valuenow');
   }
@@ -98,22 +107,25 @@ export function decimalWheel(label, initial, { min, max }) {
     refresh();
   }
   function step(direction) {
-    set(Math.max(min, Math.min(max, (valid() ? rounded(get()) : 0) + direction * .1)));
+    set(Math.max(min, Math.min(max, (valid() ? rounded(get()) : 0) + direction * increment)));
   }
   input.addEventListener('input', refresh);
+  input.addEventListener('change', commit);
   input.addEventListener('blur', () => { if (valid()) set(get()); });
   input.addEventListener('keydown', event => {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
     step(event.key === 'ArrowUp' ? 1 : -1);
+    commit();
   });
   node.addEventListener('wheel', event => {
     if (!node.contains(document.activeElement) || !event.deltaY) return;
     event.preventDefault();
     step(event.deltaY < 0 ? 1 : -1);
+    commit();
   }, { passive: false });
   node.addEventListener('pointerdown', event => {
-    if (!(event.target === higher || event.target === lower)) return;
+    if (!event.isPrimary || event.button !== 0 || !(event.target === higher || event.target === lower)) return;
     dragged = false;
     drag = { id: event.pointerId, y: event.clientY };
     event.target.setPointerCapture(event.pointerId);
@@ -126,7 +138,7 @@ export function decimalWheel(label, initial, { min, max }) {
     drag.y -= steps * 16;
     step(steps);
   });
-  node.addEventListener('lostpointercapture', () => { drag = null; });
+  node.addEventListener('lostpointercapture', () => { drag = null; if (dragged) commit(); });
   set(initial);
   return { node, input, set, valid, get value() { return rounded(get()); } };
 }

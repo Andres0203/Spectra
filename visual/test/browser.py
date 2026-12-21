@@ -254,7 +254,22 @@ with sync_playwright() as p:
     assert start == canvas.evaluate('(canvas) => canvas.toDataURL()')
     assert changing != other.evaluate('(canvas) => canvas.toDataURL()')
     assert initial_heat != heat.evaluate('(canvas) => canvas.toDataURL()'), 'The heat map must scroll while RTA is frozen'
+    indicators = spectrogram.locator('.spectrogram-handle')
+    expect(indicators).to_have_count(2)
+    for label, index in [('Intensidad mínima', 0), ('Intensidad máxima', 1)]:
+        slider = spectrogram.get_by_role('slider', name=label)
+        previous = indicators.nth(index).bounding_box()['y']
+        slider.focus()
+        slider.press('ArrowUp')
+        assert indicators.nth(index).bounding_box()['y'] < previous
+        slider.press('ArrowDown')
     spectrogram.locator('.module-menu').click()
+    page.get_by_role('button', name='Appearance', exact=True).click()
+    palette = page.get_by_label('Paleta')
+    original_palette = palette.input_value()
+    palette.select_option('Smaart')
+    expect(palette).to_have_value('Smaart')
+    palette.select_option(original_palette)
     page.get_by_role('button', name='Analysis', exact=True).click()
     page.get_by_label('Historial (s)').select_option('12')
     page.get_by_label('Interpolación visual').select_option('nearest')
