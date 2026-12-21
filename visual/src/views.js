@@ -1,3 +1,4 @@
+import { bandMode } from './live/bands.js';
 import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
 import { graphReference } from './graph-data.js';
@@ -177,6 +178,7 @@ export class Views {
 
   reconcile() {
     const modules = this.workspace.current.modules;
+    this.provider.setModules?.(modules);
     const live = new Set(modules.map(module => module.id));
     for (const [id, view] of this.views) {
       if (live.has(id)) continue;
@@ -215,9 +217,11 @@ export class Views {
       const { analysis } = module.config;
       const detail = {
         meter: analysis.metric,
-        rta: (analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
+        rta: (bandMode(analysis.mode) ? 'Potencia integrada' :
+          analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
           (analysis.feedback ? ' · Feedback' : ''),
-        spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS/Hz',
+        spectrogram: analysis.seconds + ' s' + (['difference', 'feedback'].includes(analysis.mode) ? '' :
+          ' · ' + analysis.floor + ' a ' + analysis.ceiling + (analysis.mode === 'bands' ? ' dBFS/banda' : ' dBFS/Hz')),
       };
       view.sub.textContent = detail[module.type] ?? '';
       view.state.textContent = this.frozen.has(module.id) ? 'Freeze' : '';
@@ -296,7 +300,7 @@ export class Views {
     for (const key of ['floor', 'ceiling']) {
       const slider = view.limits[key];
       slider.value = String(analysis[key]);
-      slider.setAttribute('aria-valuetext', analysis[key] + ' dBFS/Hz');
+      slider.setAttribute('aria-valuetext', analysis[key] + (analysis.mode === 'bands' ? ' dBFS/banda' : ' dBFS/Hz'));
     }
   }
 
@@ -326,14 +330,14 @@ export class Views {
       }
       const scrolling = !frozen && module.type === 'spectrogram' && module.config.analysis.mode !== 'radial' && displayed.history?.length > 0;
       const historicalSpectrum = module.type === 'waterfall' || module.type === 'persistence';
-      const unchangedHistory = historicalSpectrum && displayed.spectrumHistory &&
-        displayed.spectrumHistory === view.frame?.spectrumHistory;
+      const unchangedHistory = historicalSpectrum && displayed.history &&
+        displayed.history === view.frame?.history;
       if (!view.dirty && (displayed === view.frame || unchangedHistory) && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
-      if (module.type === 'spectrogram' || module.type === 'rta') {
+      if (view.unit && module.type !== 'history') {
         const unit = this.unit(module, displayed);
-        if (view.unit.textContent !== unit) view.unit.textContent = unit;
+        if (view.unit.textContent !== unit) view.unit.title = view.unit.textContent = unit;
       }
       if (view.meter) this.paintMeter(view.meter, module, displayed);
       else if (module.type === 'history') {
@@ -346,12 +350,13 @@ export class Views {
       if (!view.meter) {
         drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
         const reference = graphReference(module, displayed) ||
+          (module.type === 'diagnostics' && view.cache.diagnosticInsufficient ? 'Señal insuficiente para el diagnóstico' : '') ||
           (module.type === 'target' && displayed.status === 'real' && view.cache.insufficient
             ? 'Señal insuficiente para comparar · usa señal de prueba' : '');
         view.note.classList.toggle('reference-needed', Boolean(reference));
         if (reference) view.canvas.setAttribute('aria-description', reference);
         else view.canvas.removeAttribute('aria-description');
-        view.note.textContent = reference || (displayed.status === 'demo' ? 'Demo' :
+        view.note.textContent = reference || view.cache.rangeNote || (displayed.status === 'demo' ? 'Demo' :
           displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback && displayed.feedback?.length
             ? 'Posible feedback' : '');
       }
@@ -359,20 +364,28 @@ export class Views {
   }
 
   unit(module, frame) {
-    const mode = module.config.analysis.mode;
+    const { mode, bandWidth } = module.config.analysis;
+    const resolution = frame?.fftSize
+      ? ` · FFT ${frame.fftSize} · Δf ${frame.fftHz.toFixed(1)} Hz · ENBW ${frame.inputSpectrum.enbwHz.toFixed(1)} Hz` : '';
+    const band = `dBFS/banda · 1/${bandWidth} oct · trama`;
     if (module.type === 'spectrogram') {
-      if (mode === 'difference') return 'Hz · Diferencia ±12 dB';
+      if (mode === 'difference') return 'Hz · Δ PSD (dB)' + resolution;
       if (mode === 'feedback') return frame?.status === 'demo' ? 'Hz · Intensidad sintética' : 'Hz · Candidatos de feedback';
       const axes = mode === 'radial' ? 'Hz angular · Actual al exterior' :
         mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
-      return axes + (frame?.status === 'real' ? ' · dBFS/Hz' : '');
+      return axes + (frame?.status === 'real' ? ' · ' + (mode === 'bands' ? band : 'dBFS/Hz') + resolution : '');
     }
-    if (module.type === 'rta' && frame?.fftSize) return 'Hz · dBFS · FFT ' + frame.fftSize +
-      ' (' + frame.fftHz.toFixed(1) + ' Hz/bin)';
-    if (module.type === 'diagnostics') return { stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos', drift: 'Hz · Δ dB respecto al inicio' }[mode];
-    if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel';
-    return ({ rta: 'Hz · dBFS', target: 'Hz · dB relativos', persistence: 'Hz · dBFS', waterfall: 'Hz · dBFS',
-      history: 'Tiempo · SPL' })[module.type];
+    if (module.type === 'rta' && frame?.fftSize) {
+      return 'Hz · ' + (bandMode(mode) ? band : mode === 'psd' ? 'dBFS/Hz' : 'dBFS pico/bin') + resolution;
+    }
+    if (module.type === 'diagnostics') return {
+      stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos · dBFS/Hz',
+      drift: 'Hz · Δ dB respecto al inicio',
+    }[mode];
+    if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel (dBFS/Hz)' + resolution;
+    return ({ rta: 'Hz · dB relativos', target: 'Hz · PSD relativa (dB)', persistence: 'Hz · dBFS/Hz',
+      waterfall: 'Hz · dBFS/Hz', history: 'Tiempo · SPL' })[module.type] +
+      (['target', 'persistence', 'waterfall'].includes(module.type) ? resolution : '');
   }
 
   paintMeter(visual, module, frame) {

@@ -1,3 +1,4 @@
+import { TestSource } from './test-source.js';
 import { PCMBridge } from './pcm-bridge.js';
 import { BlockMonitor } from './monitor.js';
 
@@ -5,6 +6,7 @@ class SpectraCapture extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
     super();
     this.tone = processorOptions.tone;
+    this.testSource = processorOptions.testSignal ? new TestSource(processorOptions.testSignal, sampleRate) : null;
     this.monitor = new BlockMonitor(sampleRate, processorOptions.synthetic);
     this.sequence = 0;
     this.ready = true;
@@ -44,7 +46,11 @@ class SpectraCapture extends AudioWorkletProcessor {
           2 * Math.PI * frequencyHz * (this.monitor.validFrames + index) / sampleRate + phase);
       }
     }
-    const channels = this.tone ? [this.samples] : inputs[0];
+    if (this.testSource) {
+      if (this.samples?.length !== quantum) this.samples = new Float32Array(quantum);
+      for (let index = 0; index < quantum; index++) this.samples[index] = this.testSource.sample();
+    }
+    const channels = this.tone || this.testSource ? [this.samples] : inputs[0];
     this.bridge?.accept(currentFrame, channels[0], quantum);
     this.monitor.block(currentFrame, channels, quantum);
     this.lastSentFrame ??= currentFrame;

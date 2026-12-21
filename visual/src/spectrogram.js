@@ -1,3 +1,4 @@
+import { bandKey } from './live/bands.js';
 import { bandMean, frequencyBands } from './catalog.js';
 import { averagedHistory } from './spectrum.js';
 import { demoFeedbackStrength } from './providers.js';
@@ -64,10 +65,11 @@ function writeRows(image, frame, cache, analysis, appearance, startRow = 0) {
   for (let y = 0; y < height; y++) {
     const offset = startRow + y;
     const raw = frame.history.at(-1 - offset);
-    const row = raw ? modeRow(raw, frame, offset, cache, analysis) : null;
+    const row = raw ? cache.liveBands ? raw : modeRow(raw, frame, offset, cache, analysis) : null;
     for (let x = 0; x < width; x++) {
       let level;
-      if (row && indices[x] >= 0) {
+      if (cache.liveBands) level = row?.[cache.bandPixels[x]];
+      else if (row && indices[x] >= 0) {
         const left = indices[x], fraction = fractions[x];
         const next = Math.min(left + 1, dimension - 1);
         const a = row[left], b = row[next];
@@ -76,6 +78,7 @@ function writeRows(image, frame, cache, analysis, appearance, startRow = 0) {
       let intensity = Number.isFinite(level) && level >= threshold ? clamp((level - floor) / (ceiling - floor), 0, 1) : 0;
       if (Number.isFinite(level) && analysis.mode === 'difference') intensity = clamp((level + 12) / 24, 0, 1);
       if (Number.isFinite(level) && analysis.mode === 'feedback') intensity = level;
+      if (cache.liveBands && cache.liveBands[cache.bandPixels[x]]?.resolved === false && x % 5 === 0) intensity *= .65;
       const color = cache.ramp[Math.round(clamp(intensity, 0, 1) * 255)];
       const p = (y * width + x) * 4;
       data[p] = color[0] * opacity;
@@ -88,8 +91,11 @@ function writeRows(image, frame, cache, analysis, appearance, startRow = 0) {
 
 export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now, theme) {
   const { frequencies } = frame;
-  const history = analysis.mode === 'feedback' ? frame.history :
-    averagedHistory(frame.history, frame, analysis.averageSeconds, cache.average ??= {});
+  const isLiveBand = frame.status === 'real' && analysis.mode === 'bands';
+  const liveBands = isLiveBand ? frame.bandGrids[analysis.bandWidth] : null;
+  const history = isLiveBand ? frame.bandHistory[bandKey(analysis.bandWidth, analysis.averageSeconds)] :
+    analysis.mode === 'feedback' ? frame.history :
+      averagedHistory(frame.history, frame, analysis.averageSeconds, cache.average ??= {});
   if (history !== frame.history) frame = { ...frame, history };
   if (!history?.length || frequencies?.length < 2 || !frequencies) return;
   const step = frame.historyStepMs ?? 1000 / 6;
@@ -100,13 +106,21 @@ export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, no
   const key = JSON.stringify([width, rows, appearance.stops, appearance.direction, appearance.interpolation, appearance.fill, analysis]);
   const surface = cache.surface ??= document.createElement('canvas');
   const buffer = surface.getContext('2d', { alpha: false });
-  const reset = key !== cache.key || frequencies !== cache.frequencies ||
+  const reset = key !== cache.key || frequencies !== cache.frequencies || liveBands !== cache.liveBands ||
     analysis.mode === 'difference' && cache.reference !== frame.spectralReference;
   if (reset) {
     surface.width = width;
     surface.height = rows;
     cache.plan = samplingPlan(frequencies, width);
-    cache.bands = frequencyBands(frequencies, Number(analysis.bandWidth));
+    cache.liveBands = liveBands;
+    if (liveBands) {
+      let index = 0;
+      cache.bandPixels = Int32Array.from({ length: width }, (_, x) => {
+        const hz = 20 * 1000 ** (x / (width - 1));
+        while (index + 1 < liveBands.length && liveBands[index].high < hz) index++;
+        return liveBands[index].high >= hz ? index : -1;
+      });
+    } else if (analysis.mode === 'bands') cache.bands = frequencyBands(frequencies, Number(analysis.bandWidth));
     cache.derived = new WeakMap();
     cache.ramp = ramp(appearance);
     cache.key = key;

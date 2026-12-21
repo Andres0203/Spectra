@@ -72,6 +72,12 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.maximum = number(input.maximum, Math.max(analysis.minimum + 1, type === 'target' ? 12 : 0), analysis.minimum + 1, 30);
     analysis.visualSensitivity = number(input.visualSensitivity, 0, -30, 60);
   }
+  if (type === 'diagnostics') {
+    const [lower, upper] = { stability: [0, 8], balance: [-120, 0], drift: [-12, 12] }[analysis.mode];
+    analysis.rangeMode = pick(input.rangeMode, ['auto', 'manual'], 'auto');
+    analysis.minimum = number(input.minimum, lower, analysis.mode === 'stability' ? 0 : -160, 119);
+    analysis.maximum = number(input.maximum, Math.max(analysis.minimum + 1, upper), analysis.minimum + 1, 120);
+  }
   if (type === 'target') {
     analysis.targetPreset = pick(input.targetPreset, targetPresets, defaults.targetPreset);
     analysis.smoothTarget = input.smoothTarget === true;

@@ -4,6 +4,7 @@ import { parseCalibrationFile } from './calibration-file.js';
 import { inputProfile, sameProfileRoute } from './profiles.js';
 
 const levelText = db => Number.isFinite(db) ? db.toFixed(1) + ' dBFS' : 'sin energía';
+const powerText = value => levelText(10 * Math.log10(value));
 const amplitudeText = value => levelText(20 * Math.log10(Math.abs(value)));
 const reported = value => value === false ? 'desactivado' : value === true ? 'activo' : 'sin informar';
 
@@ -44,6 +45,21 @@ export class LivePanels {
         });
         body.append(grant);
       }
+      if (!live.active) {
+        const signals = [['silence', 'Silencio digital'], ['white', 'Ruido blanco'], ['pink', 'Ruido rosa'], ['tone', 'Tono']];
+        const frequency = numeric('number', 60, () => {}, { min: 1, max: 20000, step: .1 });
+        frequency.disabled = true;
+        const kind = select(signals, 'silence', value => { frequency.disabled = value !== 'tone'; });
+        body.append(field('Señal de prueba digital', kind), field('Frecuencia del tono (Hz)', frequency));
+        dialogs.actions(body, [['Iniciar prueba digital', () => {
+          if (kind.value === 'tone' && (!frequency.checkValidity() || !Number.isFinite(frequency.valueAsNumber))) {
+            dialogs.notify('Introduce una frecuencia válida.');
+            return;
+          }
+          dialogs.dialog.close();
+          void dialogs.startTest({ kind: kind.value, frequencyHz: frequency.valueAsNumber });
+        }]]);
+      }
       body.append(element('p', 'muted', 'Safari solo permite elegir las entradas que enumera. Si iPadOS presenta los micrófonos internos como una sola entrada, no se puede seleccionar ni verificar frontal o trasero. Las interfaces externas usan el canal 1.'));
       if (live.run?.source) body.append(element('p', 'muted', 'Entrada activa: ' +
         (live.run.source.routeLabel || 'Ruta de audio del sistema')));
@@ -76,26 +92,39 @@ export class LivePanels {
       }
       const signal = live.sample();
       if (signal.status === 'real' && signal.inputSpectrum) {
-        const { dc, subBassDbfs } = signal.inputSpectrum;
-        body.append(element('p', 'muted', 'Canal 1 · DC de la ventana: ' + amplitudeText(dc) +
-          ' · Energía de 20 a 80 Hz tras separar DC, antes de aplicar el perfil: ' + levelText(subBassDbfs)));
+        const { dc, subBassDbfs, infrasonicPower, binHz, enbwHz, hop, dcDelay, warnings } = signal.inputSpectrum;
+        body.append(element('p', 'muted', 'Canal 1 · DC estimada: ' + amplitudeText(dc) +
+          ' · 0–20 Hz: ' + powerText(infrasonicPower) + ' · 20–80 Hz: ' + levelText(subBassDbfs) +
+          ' · Tras separar DC y antes del perfil.'));
+        body.append(element('p', 'muted', `Δf ${binHz.toFixed(2)} Hz · ENBW ${enbwHz.toFixed(2)} Hz · hop ${hop} muestras` +
+          (dcDelay ? ` · Centrado de DC con ${dcDelay} muestras de retardo espectral` : '')));
+        if (warnings.length) body.append(element('p', 'muted', warnings.map(warning => ({
+          'possible-leakage-at-20-hz': 'Posible fuga de energía en torno a 20 Hz',
+          'insufficient-resolution-below-20-hz': 'Resolución insuficiente para discriminar infrasonidos',
+        })[warning]).join(' · ')));
         const result = element('p', 'muted');
         result.setAttribute('role', 'status');
         const audit = button('Comprobar PCM y subgraves', async () => {
           audit.disabled = true;
-          result.textContent = 'Comparando la FFT con la DFT del mismo bloque…';
+          result.textContent = 'Contrastando el cálculo FFT y la energía del PCM…';
           try {
             const window = await live.audit();
             const dsp = 10 * Math.log10(window.fftBandPower);
-            const independent = 10 * Math.log10(window.bandPower);
-            const delta = Math.abs(dsp - independent);
-            const difference = Math.max(dsp, independent) < -120 ? 'ambas por debajo de −120 dBFS' :
-              Number.isFinite(delta) ? 'diferencia ' + delta.toFixed(2) + ' dB' : 'diferencia fuera de escala';
+            const dft = 10 * Math.log10(window.bandPower);
+            const difference = (a, b) => Math.max(a, b) < -120 ? 'por debajo de −120 dBFS' :
+              Number.isFinite(a - b) ? Math.abs(a - b).toFixed(2) + ' dB de diferencia' : 'diferencia fuera de escala';
+            const alternate = window.independent;
             result.textContent = 'PCM ' + window.startSample + '–' + (window.endSample - 1) + ' · ' +
               window.samples + ' muestras a ' + window.sampleRate + ' Hz · RMS ' + amplitudeText(window.rms) +
-              ' · pico ' + amplitudeText(window.peak) + ' · media ' + amplitudeText(window.mean) +
-              ' · DC retirada ' + amplitudeText(window.removedDc) +
-              ' · 20–80 Hz FFT ' + levelText(dsp) + ' · DFT independiente ' + levelText(independent) + ' · ' + difference;
+              ' · pico ' + amplitudeText(window.peak) + ' · media propia del cuadro ' + amplitudeText(window.mean) +
+              ' · 20–80 Hz FFT ' + levelText(dsp) + ' · DFT equivalente ' + levelText(dft) + ' · ' + difference(dsp, dft) +
+              '. FFT/DFT verifica el cálculo con la misma ventana. Balance Parseval: ' +
+              difference(10 * Math.log10(window.fftPower), 10 * Math.log10(window.windowedPower)) +
+              (alternate ? '. Periodograma independiente Blackman/Goertzel de ' + alternate.seconds.toFixed(2) +
+                ' s · bin ' + alternate.binHz.toFixed(2) + ' Hz · DC ' + amplitudeText(alternate.mean) +
+                ' · 0–20 Hz ' + powerText(alternate.infrasonicPower) + ' · 20–80 Hz ' + powerText(alternate.bassPower) :
+                '. Espera más PCM continuo para la estimación independiente.') + ' El diagnóstico no determina el origen físico.';
+
           } catch (error) { result.textContent = error.message; }
           finally { audit.disabled = false; }
         });
@@ -173,7 +202,13 @@ export class LivePanels {
       const offsetLabel = element('label', '', 'Offset (dB)');
       offsetLabel.htmlFor = offset.input.id;
       offsetField.append(offsetLabel, offset.node);
-      const reference = numeric('number', dialogs.workspace.data.calibrationDraft.reference, () => {}, { min: 50, max: 140, step: .1 });
+      let measurement = prior?.measurement ?? null;
+      let measuredOffset = null;
+      const reference = numeric('number', measurement?.referenceDb ?? dialogs.workspace.data.calibrationDraft.reference, () => {}, { min: 50, max: 140, step: .1 });
+      const weighting = select([['A', 'A (dBA)'], ['C', 'C (dBC)'], ['Z', 'Z (sin ponderar)']],
+        measurement?.weighting ?? 'Z', () => {});
+      const referenceMode = select([['room', 'Nivel de referencia (Leq)'], ['calibrator', 'Calibrador a 1 kHz']],
+        measurement?.mode ?? 'room', () => {});
       const curve = Object.assign(element('textarea'), {
         rows: 3, maxLength: 16000, value: prior?.curve.map(point => point.join(' ')).join('\n') ?? '',
         placeholder: 'Frecuencia en Hz y corrección aditiva en dB',
@@ -223,10 +258,13 @@ export class LivePanels {
         measureButton.disabled = true;
         feedback.textContent = 'Midiendo la referencia…';
         try {
-          const value = await live.measure(reference.valueAsNumber);
-          offset.set(value);
+          measurement = await live.measure(reference.valueAsNumber, { weighting: weighting.value, mode: referenceMode.value });
+          offset.set(measurement.offset);
+          measuredOffset = offset.value;
           evidence.value = lower.value = upper.value = '';
-          feedback.textContent = 'Offset estimado a partir de la referencia.';
+          feedback.textContent = 'Offset estimado con ponderación ' + measurement.weighting +
+            (measurement.mode === 'calibrator' ? ' · ' + measurement.toneHz.toFixed(1) + ' Hz · ' +
+              (measurement.toneShare * 100).toFixed(0) + ' % de potencia en el tono.' : '.');
         } catch (error) { feedback.textContent = error.message; }
         finally { measureButton.disabled = false; }
       });
@@ -234,7 +272,9 @@ export class LivePanels {
       if (source.defaultRoute || source.sourceId.startsWith('["system-input"')) {
         body.append(element('p', 'muted', 'El navegador no identifica físicamente esta entrada. Aplica este perfil solo si estás usando el mismo micrófono interno.'));
       }
-      body.append(field('Nombre', name), field('Referencia acústica (dB SPL)', reference), measureButton,
+      body.append(field('Nombre', name), field('Referencia acústica (dB SPL)', reference),
+        field('Método de referencia', referenceMode), field('Ponderación de la referencia', weighting), measureButton,
+        element('p', 'muted', 'Usa la misma ponderación que la referencia externa. Z abarca el PCM digital, incluidos DC e infrasonidos. Su límite superior es Nyquist. La medición conserva el PCM y no valida la respuesta acústica de la cadena.'),
         offsetField, field('Micrófono', microphone), field('Número de serie', serial), field('Orientación declarada', orientation),
         field('Cadena de ganancia', chain), field('Formato de valores del archivo', convention),
         field('Importar CAL, TXT o CSV', file), fileStatus, field('Curva de corrección', curve), saveNote,
@@ -258,7 +298,8 @@ export class LivePanels {
             const record = { id: prior?.id ?? crypto.randomUUID(), ...inputProfile({ ...source, knownUnprocessed: source.knownUnprocessed ?? Boolean(prior?.checked && sameEvidence) },
               { name: name.value, offset: offset.input.value.trim() ? offset.value : null, curveText: curve.value, checked,
                 microphone: microphone.value, serial: serial.value, orientation: orientation.value,
-                chain: chain.value, calibrationFile: imported }) };
+                chain: chain.value, calibrationFile: imported,
+                measurement: offset.value === (measuredOffset ?? prior?.offset) ? measurement : null }) };
             live.saveProfile(record);
             dialogs.calibration();
             dialogs.notify('Perfil local guardado.');
@@ -298,7 +339,7 @@ export class LivePanels {
         } catch (error) { feedback.textContent = error.message; }
         finally { save.disabled = false; }
       }, 'primary');
-      save.disabled = live.sample().status !== 'real';
+      save.disabled = live.sample().status !== 'real' || Boolean(live.sample().digital);
       body.append(save, feedback);
       dialogs.actions(body, [
         ['Volver', () => dialogs.settings()],

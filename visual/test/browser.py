@@ -98,8 +98,37 @@ with sync_playwright() as p:
     expect(page.locator('.meter-value').first).to_have_text('—')
     page.locator('#demo').click()
     expect(page.locator('#signal')).to_contain_text('datos sintéticos')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.locator('#mode').tap()
+    expect(page.locator('#compact')).to_be_visible()
+    assert page.evaluate("""() => [...document.querySelectorAll('.toolbar > button:not([hidden])')]
+      .map(button => button.getBoundingClientRect())
+      .every((box, i, boxes) => box.left >= 0 && box.right <= innerWidth + 1 &&
+        boxes.slice(i + 1).every(other => box.right <= other.left || other.right <= box.left ||
+          box.bottom <= other.top || other.bottom <= box.top))"""), 'Toolbar controls overlap at 390px'
+    page.locator('#mode').tap()
+    page.set_viewport_size({'width': 1366, 'height': 1024})
     expect(page.locator('.meter-value').first).to_have_text('—')
     assert page.evaluate('window.isSecureContext')
+    timing = page.evaluate("""async () => {
+      const { LiveAnalysis } = await import('./src/live/analysis.js');
+      const { TestSource } = await import('./src/capture/test-source.js');
+      const fs = 48000;
+      const source = new TestSource({ kind: 'pink' }, fs);
+      const input = Float32Array.from({ length: 2048 * 48 }, () => source.sample());
+      const analysis = new LiveAnalysis({ fs, bandRequests: [
+        { fraction: 3, seconds: .3 }, { fraction: 24, seconds: 1 }, { fraction: 48, seconds: .2 }
+      ] });
+      let result;
+      const start = performance.now();
+      for (let i = 0; i < input.length; i += 2048) result = analysis.push(input.subarray(i, i + 2048), i);
+      return { elapsed: performance.now() - start, pcmMs: input.length / fs * 1000,
+        frames: analysis.engine.fftCount, band: result.frame.bandTraces['48:0.2'].levels.length,
+        expected: analysis.expected, length: input.length };
+    }""")
+    assert timing['frames'] == 45 and timing['band'] > 400 and timing['expected'] == timing['length'], timing
+    assert timing['elapsed'] < timing['pcmMs'], timing
+    print(f"{engine}: processed {timing['pcmMs']} ms of PCM in {timing['elapsed']:.1f} ms", flush=True)
     assert page.evaluate("""async () => {
       const { drawSpectrogram } = await import('./src/spectrogram.js');
       const { createInstance } = await import('./src/workspace.js');

@@ -27,7 +27,9 @@ test('FFT resolution changes a shared spectrum and keeps time-domain meters and 
     assert.equal(result.frame.spectrum.length, result.frame.row.length);
     assert.ok(Math.max(...result.frame.spectrum) > -17);
     assert.ok(Math.abs(result.frame.meters.Z.seconds - start / fs) < 1e-6);
-    assert.equal(analysis.engine.fftCount, 1 + Math.floor((3 * size + 8192 - size) / analysis.engine.hop));
+    const warmup = analysis.engine.dcHistory?.length ?? size;
+    assert.equal(analysis.engine.hop, size === 2048 ? 1024 : Math.max(2048, size / 4));
+    assert.equal(analysis.engine.fftCount, 1 + Math.floor((3 * size + 8192 - warmup) / analysis.engine.hop));
   }
 });
 

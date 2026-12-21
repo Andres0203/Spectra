@@ -1,47 +1,49 @@
 import { bandMean, frequencyBands } from './catalog.js';
 import { clamp, colorAt } from './gradient.js';
-import { averageLevels, averagedHistory, smoothLevels } from './spectrum.js';
+import { bandKey } from './live/bands.js';
+import { averagedHistory, smoothLevels } from './spectrum.js';
 import { demoMeterLevel } from './providers.js';
 
-export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance, cache) {
-  const key = analysis.bandWidth;
-  const measured = frame.bands?.[key];
-  if (!measured && (frame.frequencies !== cache.bandFrequencies || key !== cache.bandWidth)) {
-    cache.bandFrequencies = frame.frequencies;
-    cache.bandWidth = key;
-    cache.bands = frequencyBands(frame.frequencies, Number(key));
-  }
-  if (cache.measuredWidth !== key || cache.measuredGrid !== frame.frequencies || cache.measuredEpoch !== frame.epoch) {
-    cache.measuredWidth = key;
-    cache.measuredGrid = frame.frequencies;
-    cache.measuredEpoch = frame.epoch;
-    cache.bandAverage = {};
-    cache.bandFrame = null;
-    cache.bandPeaks = null;
-  }
-  if (measured && (cache.bandFrame !== frame || cache.bandSeconds !== analysis.averageSeconds || cache.bandHold !== analysis.peakHold)) {
-    const levels = measured.map(band => band.dbfs);
-    cache.bandLevels = averageLevels(levels, analysis.averageSeconds, frame.timeMs, frame.epoch, cache.bandAverage);
-    cache.bandPeaks = analysis.peakHold ? levels.map((level, i) => Math.max(level, cache.bandPeaks?.[i] ?? -Infinity)) : null;
-    cache.bandFrame = frame;
-    cache.bandSeconds = analysis.averageSeconds;
-    cache.bandHold = analysis.peakHold;
-  }
-  for (const [index, band] of (measured ?? cache.bands).entries()) {
-    const level = measured ? cache.bandLevels[index] : bandMean(trace, band.start, band.end);
-    if (!Number.isFinite(level)) continue;
-    const left = box.x + logPosition(band.low) * box.w;
-    const width = Math.max(1, (logPosition(band.high) - logPosition(band.low)) * box.w - 2);
-    const top = plotY(level), bottom = box.y + box.h;
+export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance) {
+  const fraction = analysis.bandWidth;
+  const live = frame.status === 'real';
+  const data = frame.bandTraces?.[bandKey(fraction, analysis.averageSeconds)];
+  if (live && !data) return () => NaN;
+  const bands = live ? frame.bandGrids[fraction] : frequencyBands(frame.frequencies, Number(fraction));
+  const levels = data?.levels ?? bands.map(band => bandMean(trace, band.start, band.end));
+  const x = hz => box.x + logPosition(hz) * box.w;
+  const bottom = box.y + box.h;
+  let previous = null;
+  for (const [i, band] of bands.entries()) {
+    const value = levels[i];
+    if (!Number.isFinite(value)) { previous = null; continue; }
+    const left = x(band.low), right = x(band.high), top = plotY(value);
+    const centre = (left + right) / 2;
     ctx.fillStyle = ctx.strokeStyle;
-    ctx.globalAlpha = appearance.fill;
-    ctx.fillRect(left, top, width, bottom - top);
-    ctx.globalAlpha = 1;
-    ctx.fillRect(left, top, width, Math.min(appearance.line, bottom - top));
-    if (measured && Number.isFinite(cache.bandPeaks?.[index])) {
-      ctx.fillRect(left, plotY(cache.bandPeaks[index]), width, 1);
+    if (analysis.mode === 'bands') {
+      const width = Math.max(1, right - left - 1);
+      ctx.globalAlpha = appearance.fill;
+      ctx.fillRect(left, top, width, bottom - top);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(left, top, width, Math.min(appearance.line, bottom - top));
+    } else if (previous) {
+      ctx.setLineDash(band.resolved === false || !previous.resolved ? [2, 3] : []);
+      ctx.beginPath();
+      ctx.moveTo(previous.x, previous.y);
+      ctx.lineTo(centre, top);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
+    previous = { x: centre, y: top, resolved: band.resolved !== false };
+    if (band.resolved === false) {
+      ctx.globalAlpha = .32;
+      for (let mark = left + 1; mark < right; mark += 4) ctx.fillRect(mark, bottom - 3, 1, 3);
+      ctx.globalAlpha = 1;
+    }
+    const peak = data?.peaks[i];
+    if (analysis.peakHold && Number.isFinite(peak)) ctx.fillRect(left, plotY(peak), Math.max(1, right - left - 1), 1);
   }
+  return hz => levels[bands.findIndex(band => hz >= band.low && hz < band.high)];
 }
 
 export function drawDensity(ctx, box, frame, appearance, analysis, cache, lower = -90, upper = 0) {
@@ -96,7 +98,10 @@ export function diagnosticTrace(frame, analysis, cache) {
   }
   const smooth = row => {
     if (!cache.rows.has(row)) {
-      cache.rows.set(row, smoothLevels(row, frame.frequencies, analysis.smoothing, cache.frequencyAverage));
+      const source = frame.psd ? Float32Array.from(row, value => value > -115 ? value : NaN) : row;
+      const smoothed = smoothLevels(source, frame.frequencies, analysis.smoothing, cache.frequencyAverage);
+      cache.rows.set(row, frame.psd && smoothed !== source
+        ? Float32Array.from(smoothed, (value, i) => Number.isFinite(source[i]) ? value : NaN) : smoothed);
     }
     return cache.rows.get(row);
   };
@@ -137,28 +142,53 @@ export function diagnosticTrace(frame, analysis, cache) {
   return cache.trace;
 }
 
-export function drawBalance(ctx, box, frame, appearance, theme) {
-  const groups = [[20, 250, 'Graves'], [250, 2500, 'Medios'], [2500, 20001, 'Agudos']];
+const balanceGroups = [[20, 250, 'Graves'], [250, 2500, 'Medios'], [2500, 20000, 'Agudos']];
+
+export function balanceLevels(frequencies, spectrum) {
+  return balanceGroups.map(([low, high]) => {
+    let power = 0, bandwidth = 0;
+    for (const [i, hz] of frequencies.entries()) {
+      if (!Number.isFinite(spectrum[i])) continue;
+      const left = i ? Math.sqrt(frequencies[i - 1] * hz) : hz;
+      const right = i + 1 < frequencies.length ? Math.sqrt(hz * frequencies[i + 1]) : hz;
+      const width = Math.max(0, Math.min(right, high) - Math.max(left, low));
+      power += width * 10 ** (spectrum[i] / 10);
+      bandwidth += width;
+    }
+    return bandwidth > 0 ? 10 * Math.log10(power / bandwidth) : NaN;
+  });
+}
+
+export function diagnosticRange(mode, values, manual) {
+  const finite = values.filter(Number.isFinite);
+  const min = Math.min(...finite), max = Math.max(...finite);
+  const defaults = { stability: [0, 8], balance: [-120, 0], drift: [-12, 12] }[mode];
+  const step = mode === 'balance' ? 10 : 2;
+  const range = manual ?? (!finite.length ? defaults : mode === 'drift'
+    ? [-1, 1].map(sign => sign * Math.max(2, Math.ceil(Math.max(-min, max) / step) * step))
+    : mode === 'stability' ? [0, Math.max(2, Math.ceil(max / step) * step)]
+    : [Math.floor(min / step) * step, Math.max(Math.floor(min / step) * step + step, Math.ceil(max / step) * step)]);
+  const outside = [min < range[0] ? min.toFixed(1) + ' dB ↓' : '', max > range[1] ? max.toFixed(1) + ' dB ↑' : ''].filter(Boolean);
+  return { range, note: outside.length ? 'Fuera de escala · ' + outside.join(' · ') : '' };
+}
+
+export function drawBalance(ctx, box, levels, appearance, theme, lower, upper, live) {
   ctx.font = '11px "DM Mono", monospace';
   ctx.textAlign = 'center';
-  for (const [index, [low, high, label]] of groups.entries()) {
-    const from = frame.frequencies.findIndex(hz => hz >= low);
-    if (from < 0) continue;
-    const end = frame.frequencies.findIndex(hz => hz >= high);
-    const db = bandMean(frame.spectrum, from, end < 0 ? frame.frequencies.length : end);
+  for (const [index, db] of levels.entries()) {
     if (!Number.isFinite(db)) continue;
-    const height = clamp((db + 90) / 90, 0, 1) * Math.max(1, box.h - 26);
-    const width = box.w / groups.length;
+    const height = clamp((db - lower) / (upper - lower), 0, 1) * Math.max(1, box.h - 32);
+    const width = box.w / balanceGroups.length;
     const left = box.x + width * index + width * .23;
     const color = colorAt(appearance.stops, appearance.direction === 'solid' ? 0 : (index + .5) / 3, appearance.interpolation);
     ctx.fillStyle = color;
     ctx.globalAlpha = appearance.fill;
-    ctx.fillRect(left, box.y + box.h - height - 20, width * .54, height);
+    ctx.fillRect(left, box.y + box.h - height - 16, width * .54, height);
     ctx.globalAlpha = 1;
-    ctx.fillRect(left, box.y + box.h - height - 20, width * .54, Math.min(appearance.line, height));
+    ctx.fillRect(left, box.y + box.h - height - 16, width * .54, Math.min(appearance.line, height));
     ctx.fillStyle = theme.muted;
-    ctx.fillText(label, left + width * .27, box.y + box.h - 5, width - 4);
-    ctx.fillText(db.toFixed(1) + ' dBFS', left + width * .27, box.y + box.h - height - 24, width - 4);
+    ctx.fillText(balanceGroups[index][2], left + width * .27, box.y + box.h - 3, width - 4);
+    ctx.fillText(db.toFixed(1) + (live ? ' dBFS/Hz' : ' dB'), left + width * .27, box.y + box.h - height - 20, width - 4);
   }
 }
 

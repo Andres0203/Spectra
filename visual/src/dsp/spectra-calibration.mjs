@@ -1,3 +1,5 @@
+import { Weighting } from './spectra-spl.mjs';
+
 // Correction values are additive dB, not measured microphone response.
 export function parseCurve(text){
  const points=[];
@@ -23,6 +25,51 @@ export function estimateOffset(referenceDb,pcm){
  let sum=0;for(const x of pcm){if(!Number.isFinite(x)||Math.abs(x)>=1)throw new RangeError('Invalid or clipped PCM');sum+=x*x;}
  if(sum===0)throw new RangeError('Silence');return referenceDb-10*Math.log10(sum/pcm.length);
 }
+export function measureReference(referenceDb, pcm, { sampleRate, weighting, mode }) {
+ if (!Number.isFinite(referenceDb) || !['room', 'calibrator'].includes(mode) || pcm.length !== sampleRate) {
+  throw new RangeError('Referencia acústica inválida.');
+ }
+ const filter = new Weighting(sampleRate, weighting);
+ let energy = 0;
+ const skip = Math.round(sampleRate * .1);
+ const weighted = new Float64Array(pcm.length - skip);
+ for (const [i, sample] of pcm.entries()) {
+  if (!Number.isFinite(sample) || Math.abs(sample) >= 1) throw new RangeError('La referencia contiene PCM inválido o saturado.');
+  const value = filter.sample(sample);
+  if (i < skip) continue;
+  weighted[i - skip] = value;
+  energy += value ** 2;
+ }
+ const meanPower = energy / weighted.length;
+ if (meanPower <= 1e-12) throw new RangeError('La referencia acústica no contiene energía válida.');
+ if (mode === 'room') return { offset: referenceDb - 10 * Math.log10(meanPower), referenceDb, weighting, mode };
+
+ // Measure the fundamental in the steady portion of the capture. Exclude DC,
+ // harmonics and environmental noise from the calibrator's digital reference.
+ let best = { hz: 1000, power: 0 };
+ const probe = hz => {
+  const coefficient = 2 * Math.cos(2 * Math.PI * hz / sampleRate);
+  let last = 0, previous = 0;
+  for (const value of weighted) {
+   const next = value + coefficient * last - previous;
+   previous = last;
+   last = next;
+  }
+  const power = 2 * (last ** 2 + previous ** 2 - coefficient * last * previous) / weighted.length ** 2;
+  if (power > best.power) best = { hz, power };
+ };
+ for (let hz = 980; hz <= 1020; hz++) probe(hz);
+ if (best.power / meanPower < .4 || Math.abs(best.hz - 1000) > 11) {
+  throw new RangeError('Se requiere un tono estable y dominante a 1 kHz (±10 Hz).');
+ }
+ // Refine the grid to avoid biasing the offset for a tone between candidates.
+ const centre = best.hz;
+ for (let tenth = -5; tenth <= 5; tenth++) probe(centre + tenth / 10);
+ const toneShare = Math.min(1, best.power / meanPower);
+ if (toneShare < .9 || Math.abs(best.hz - 1000) > 10) throw new RangeError('El tono a 1 kHz debe aportar al menos el 90 % de la potencia ponderada.');
+ return { offset: referenceDb - 10 * Math.log10(best.power), referenceDb, mode, weighting, toneHz: best.hz, toneShare };
+}
+
 export function createProfile({sourceId,gainId,offset=null,curve=[],sampleRate}){
  if(!sourceId||!gainId||!Number.isFinite(sampleRate)||sampleRate<=0||offset!==null&&!Number.isFinite(offset))throw new RangeError('Profile');
  const points=curve.length?parseCurve(curve.map(p=>p.join(' ')).join('\n')):[];

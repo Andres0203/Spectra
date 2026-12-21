@@ -171,7 +171,8 @@ input[type="color"] { width: 48px; padding: 2px !important; }
 .module-identity { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .module-state { color: var(--warn); flex: none; }
 .graph-foot { gap: 8px; }
-.graph-foot > :nth-child(2), .graph-foot > :last-child { flex: none; }
+.graph-foot > :nth-child(2) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-foot > :last-child { flex: none; }
 .graph-note { right: 49px; }
 .editing .module:not(.is-max) .graph-foot { height: 44px; padding-inline: 46px; }
 .meter-label {
@@ -220,4 +221,12 @@ input[type="color"] { width: 48px; padding: 2px !important; }
 .spectrogram-limits input {
   writing-mode: vertical-lr; direction: rtl; width: 17px; min-width: 0; height: 100%;
   margin: 0; padding: 0; touch-action: none; accent-color: var(--action);
+}
+
+@media (max-width: 460px) {
+  .toolbar { flex: 0 0 auto; min-height: 44px; flex-wrap: wrap; column-gap: 2px; }
+  .toolbar > button { flex-shrink: 0; }
+  .toolbar .workspace-picker { max-width: 86px; }
+  .toolbar-spacer { flex: 1 1 0; }
+  .toolbar .signal { min-width: 0; max-width: 78px; overflow-wrap: anywhere; }
 }

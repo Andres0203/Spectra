@@ -1,4 +1,5 @@
-import { diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } from './variants.js';
+import { bandMode } from './live/bands.js';
+import { balanceLevels, diagnosticRange, diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } from './variants.js';
 import { clamp, canvasGradient } from './gradient.js';
 import { graphReference, levelHistory, targetTraces } from './graph-data.js';
 import { frameLabels } from './providers.js';
@@ -120,17 +121,23 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   const balance = diagnostic && analysis.mode === 'balance';
   const stability = diagnostic && analysis.mode === 'stability';
   const relative = spl && frame.status === 'real' && !Number.isFinite(frame.calibration?.offset);
+  const diagnosticTraceValues = diagnostic ? diagnosticTrace(frame, analysis, cache.diagnostic ??= {}) : [];
+  const diagnosticValues = balance && frame.frequencies ? balanceLevels(frame.frequencies, diagnosticTraceValues) : diagnosticTraceValues;
+  const limits = diagnostic ? diagnosticRange(analysis.mode, diagnosticValues,
+    analysis.rangeMode === 'manual' ? [analysis.minimum, analysis.maximum] : null) : null;
+  cache.diagnosticInsufficient = diagnostic && frame.status === 'real' && !diagnosticValues.some(Number.isFinite);
+  cache.rangeNote = limits?.note ?? '';
   const baseLower = spl ? (demo ? -35 : relative ? -90 : analysis.lower) : stability ? 0 : target || diagnostic ? -12 : -90;
   const baseUpper = spl ? (demo ? -10 : relative ? 0 : analysis.upper) : stability ? 8 : target || diagnostic ? 12 : 0;
   const sensitivity = analysis.visualSensitivity ?? 0;
-  const lower = (analysis.minimum ?? baseLower) - sensitivity;
-  const upper = (analysis.maximum ?? baseUpper) - sensitivity;
+  const lower = (limits?.range[0] ?? analysis.minimum ?? baseLower) - sensitivity;
+  const upper = (limits?.range[1] ?? analysis.maximum ?? baseUpper) - sensitivity;
   const plotY = value => y + (upper - clamp(value, lower, upper)) / (upper - lower) * h;
   const spectrumY = value => y + (upper - Math.min(value, upper)) / (upper - lower) * h;
   const plotX = i => x + logPosition(frame.frequencies[i]) * w;
   const requiresReference = graphReference(module, frame);
   const drawable = (demo || frame.status === 'real') && !requiresReference;
-  const histories = frame.spectrumHistory ?? frame.history;
+  const histories = frame.history;
   const spectrumHistory = persistence || waterfall
     ? averagedHistory(histories, frame, analysis.averageSeconds, cache.historyAverage ??= {}) : histories;
   ctx.fillStyle = theme.plot;
@@ -141,17 +148,16 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     drawDensity(ctx, box, { ...frame, history: spectrumHistory }, appearance, analysis, cache, lower, upper);
   }
 
-  if (!radial && !balance) {
+  if (!radial) {
     const values = horizontal ? [20, 63, 250, 1000, 4000, 16000] :
-      spectrogram ? [0, .25, .5, .75, 1] : stability ? [0, 2, 4, 6, 8] :
-        diagnostic ? [-12, -6, 0, 6, 12] :
-          spl || analysis.minimum !== undefined ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
+      spectrogram ? [0, .25, .5, .75, 1] :
+          diagnostic || spl || analysis.minimum !== undefined ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
             [-90, -75, -60, -45, -30, -15, 0];
     const axis = horizontal ? value => y + (1 - logPosition(value)) * h :
       spectrogram ? value => y + value * h : plotY;
     axes(ctx, box, theme, appearance, values.map(value => ({ value, text: horizontal ? frequencyLabel(value) :
       spectrogram ? (value === 0 ? 'Ahora' : '-' + Number(analysis.seconds) * value + 's') : String(value) })),
-    axis, !spl && !horizontal);
+    axis, !spl && !horizontal && !balance);
   }
   if (horizontal || spl) {
     ctx.font = '10px "DM Mono", monospace';
@@ -185,11 +191,10 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     const points = levelHistory(frame, analysis);
     polyline(ctx, points.map(point => point.value), index => x + points[index].position * w, plotY);
     ctx.stroke();
-  } else if (diagnostic && spectrumHistory?.length) {
-    const trace = diagnosticTrace({ ...frame, history: spectrumHistory }, analysis, cache.diagnostic ??= {});
-    if (balance) drawBalance(ctx, box, { ...frame, spectrum: trace }, appearance, theme);
+  } else if (diagnostic && diagnosticValues.some(Number.isFinite)) {
+    if (balance) drawBalance(ctx, box, diagnosticValues, appearance, theme, lower, upper, !demo);
     else {
-      polyline(ctx, trace, plotX, plotY);
+      polyline(ctx, diagnosticValues, plotX, plotY);
       ctx.stroke();
     }
   } else if (target) {
@@ -244,8 +249,11 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       if (waterfall) ctx.restore();
     }
   } else if (module.type === 'rta' && frame.spectrum?.length) {
-    const trace = displaySpectrum(frame, analysis, cache.rta ??= {});
-    if (analysis.mode === 'bands') drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance, cache);
+    const bands = bandMode(analysis.mode);
+    const data = analysis.mode === 'psd' && frame.psd ? frame.psd : frame.spectrum;
+    const trace = bands && !demo ? null : displaySpectrum({ ...frame, spectrum: data }, analysis, cache.rta ??= {});
+    let bandLevel;
+    if (bands) bandLevel = drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance);
     else {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -261,21 +269,29 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
         ctx.globalAlpha = 1;
       }
     }
-    if (analysis.peakHold && analysis.mode !== 'bands') {
-      if (cache.peakEpoch !== frame.epoch || cache.peakTime > frame.timeMs || cache.peakFrequencies !== frame.frequencies) {
+    if (analysis.peakHold && !bands) {
+      if (cache.peakMode !== analysis.mode || cache.peakEpoch !== frame.epoch || cache.peakTime > frame.timeMs || cache.peakFrequencies !== frame.frequencies) {
+        cache.peakMode = analysis.mode;
         cache.peakEpoch = frame.epoch;
         cache.peakFrequencies = frame.frequencies;
         cache.peak = null;
       }
       cache.peakTime = frame.timeMs;
-      cache.peak = Array.from(frame.spectrum, (value, index) => Number.isFinite(cache.peak?.[index]) ?
+      cache.peak = Array.from(data, (value, index) => Number.isFinite(cache.peak?.[index]) ?
         Math.max(value, cache.peak[index]) : value);
       ctx.globalAlpha = .5;
       polyline(ctx, cache.peak, plotX, spectrumY);
       ctx.stroke();
       ctx.globalAlpha = 1;
     } else cache.peak = null;
-    if (analysis.feedback) markers(ctx, frame.feedback ?? [], box, plotY, appearance.markers);
+    if (analysis.feedback) {
+      const candidates = (frame.feedback ?? []).map(item => {
+        const bin = Math.round(logPosition(item.hz) * (frame.frequencies.length - 1));
+        const level = bandLevel?.(item.hz) ?? trace?.[bin];
+        return { ...item, level: Number.isFinite(level) ? level : lower };
+      });
+      markers(ctx, candidates, box, plotY, appearance.markers);
+    }
   }
   ctx.restore();
 }

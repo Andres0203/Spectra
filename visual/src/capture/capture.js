@@ -1,3 +1,4 @@
+import { TestSource } from './test-source.js';
 import { accumulator, addSample, levels } from './signal.js';
 
 export const workletUrl = new URL('./processor.js', import.meta.url);
@@ -67,7 +68,7 @@ export class Capture {
     Object.assign(this, { hooks, media, Context, Worklet });
   }
 
-  async start(rateHz, segmentId, { deviceId = null, pcm = null } = {}) {
+  async start(rateHz, segmentId, { deviceId = null, pcm = null, testSignal = null } = {}) {
     if (this.active) return false;
     const run = {
       segmentId, phase: 'starting', transport: new TransportMonitor(), listeners: new AbortController(),
@@ -80,7 +81,7 @@ export class Capture {
       if (run.cancelled) throw new DOMException('Inicio cancelado', 'AbortError');
     };
     try {
-      if (!media?.getUserMedia || !this.Context) throw new Error('Se requiere un contexto seguro con Web Audio y micrófono.');
+      if (!this.Context || (!testSignal && !media?.getUserMedia)) throw new Error('Se requiere un contexto seguro con Web Audio y micrófono.');
       const config = run.configuration;
       config.supportedConstraints = inspect(media, 'getSupportedConstraints');
       try {
@@ -100,65 +101,70 @@ export class Capture {
         event('context-state', { state: context.state });
         if (run.phase === 'running' && context.state !== 'running') void this.stop('context-' + context.state);
       });
-      config.devicesBefore = await devices(media);
-      check();
-      const preferred = {
-        sampleRate: { ideal: rateHz },
-        ...(pcm ? {} : { channelCount: { ideal: 1 } }),
-        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-        autoGainControl: false, echoCancellation: false, noiseSuppression: false,
-      };
-      let constraints = { audio: preferred, video: false };
-      for (;;) {
-        const attempt = { constraints };
-        config.mediaAttempts.push(attempt);
-        event('permission-request', { constraints });
-        try {
-          run.stream = await media.getUserMedia(constraints);
-          event('permission-result', { state: 'granted' });
-          break;
-        } catch (error) {
-          attempt.error = describeError(error);
-          event('permission-result', attempt.error, 'error');
-          check();
-          if (deviceId || error.name !== 'OverconstrainedError' || constraints.audio === true) throw error;
-          constraints = { audio: true, video: false };
-        }
-      }
-      check();
-      run.track = run.stream.getAudioTracks()[0];
-      if (!run.track) throw new Error('No se obtuvo una pista de audio.');
-      for (const type of ['mute', 'unmute', 'ended']) {
-        listen(run.track, type, () => {
-          event('track-' + type, trackEvidence(run.track));
-          if (type !== 'unmute') void this.stop('track-' + type);
-        });
-      }
-      listen(media, 'devicechange', () => {
-        const track = trackEvidence(run.track);
-        event('device-change', { track });
-        if (JSON.stringify(track.settings) !== JSON.stringify(config.track.settings)) {
-          event('configuration-change', { track }, 'warning');
-          void this.stop('configuration-change');
-        }
-      });
-      config.track = trackEvidence(run.track);
-      config.devicesAfter = await devices(media);
-      check();
       config.contextHz = context.sampleRate;
-      const trackHz = config.track.settings.value?.sampleRate;
-      config.rateMismatch = typeof trackHz === 'number' ? known(trackHz !== context.sampleRate) : unknown;
+      if (testSignal) {
+        // Validate against the actual context rate before starting the graph.
+        new TestSource(testSignal, context.sampleRate);
+      } else {
+        config.devicesBefore = await devices(media);
+        check();
+        const preferred = {
+          sampleRate: { ideal: rateHz },
+          ...(pcm ? {} : { channelCount: { ideal: 1 } }),
+          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+          autoGainControl: false, echoCancellation: false, noiseSuppression: false,
+        };
+        let constraints = { audio: preferred, video: false };
+        for (;;) {
+          const attempt = { constraints };
+          config.mediaAttempts.push(attempt);
+          event('permission-request', { constraints });
+          try {
+            run.stream = await media.getUserMedia(constraints);
+            event('permission-result', { state: 'granted' });
+            break;
+          } catch (error) {
+            attempt.error = describeError(error);
+            event('permission-result', attempt.error, 'error');
+            check();
+            if (deviceId || error.name !== 'OverconstrainedError' || constraints.audio === true) throw error;
+            constraints = { audio: true, video: false };
+          }
+        }
+        check();
+        run.track = run.stream.getAudioTracks()[0];
+        if (!run.track) throw new Error('No se obtuvo una pista de audio.');
+        for (const type of ['mute', 'unmute', 'ended']) {
+          listen(run.track, type, () => {
+            event('track-' + type, trackEvidence(run.track));
+            if (type !== 'unmute') void this.stop('track-' + type);
+          });
+        }
+        listen(media, 'devicechange', () => {
+          const track = trackEvidence(run.track);
+          event('device-change', { track });
+          if (JSON.stringify(track.settings) !== JSON.stringify(config.track.settings)) {
+            event('configuration-change', { track }, 'warning');
+            void this.stop('configuration-change');
+          }
+        });
+        config.track = trackEvidence(run.track);
+        config.devicesAfter = await devices(media);
+        check();
+        const trackHz = config.track.settings.value?.sampleRate;
+        config.rateMismatch = typeof trackHz === 'number' ? known(trackHz !== context.sampleRate) : unknown;
+      }
       await context.audioWorklet.addModule(workletUrl);
       const resumeError = await resumed;
       if (resumeError) throw resumeError;
       check();
-      if (context.state !== 'running' || run.track.muted || run.track.readyState !== 'live') {
+      if (context.state !== 'running' || (run.track && (run.track.muted || run.track.readyState !== 'live'))) {
         throw new Error('Contexto o pista sin captura activa.');
       }
-      run.source = context.createMediaStreamSource(run.stream);
+      if (run.stream) run.source = context.createMediaStreamSource(run.stream);
       run.node = new this.Worklet(context, 'spectra-capture', {
-        channelCountMode: 'max', channelInterpretation: 'discrete',
-        outputChannelCount: [1], processorOptions: { synthetic: false },
+        numberOfInputs: testSignal ? 0 : 1, channelCountMode: 'max', channelInterpretation: 'discrete',
+        outputChannelCount: [1], processorOptions: { synthetic: false, testSignal },
       });
       run.node.port.onmessage = ({ data }) => {
         const receivedMs = performance.now();
@@ -181,7 +187,7 @@ export class Capture {
       run.startedMs = performance.now();
       run.phase = 'running';
       run.node.connect(context.destination);
-      run.source.connect(run.node);
+      run.source?.connect(run.node);
       event('capture-start', { contextHz: config.contextHz, track: config.track });
       return true;
     } catch (error) {
@@ -193,7 +199,7 @@ export class Capture {
 
   compare() {
     const run = this.active;
-    if (run?.phase !== 'running') return null;
+    if (run?.phase !== 'running' || !run.source) return null;
     // Probe the recent time-domain buffer once. Connect only to the silent processor graph
     // through a zero gain on this parallel branch so the analyser is pulled.
     if (run.probe) return null;
@@ -246,8 +252,8 @@ export class Capture {
       return true;
     }
     run.compromised = reason !== 'operator';
-    run.configuration.trackAtStop = trackEvidence(run.track);
-    if (JSON.stringify(run.configuration.trackAtStop.settings) !== JSON.stringify(run.configuration.track.settings)) {
+    if (run.track) run.configuration.trackAtStop = trackEvidence(run.track);
+    if (run.track && JSON.stringify(run.configuration.trackAtStop.settings) !== JSON.stringify(run.configuration.track.settings)) {
       run.compromised = true;
       this.hooks.event(run.segmentId, 'configuration-change', { track: run.configuration.trackAtStop }, 'warning');
       if (reason === 'operator') reason = 'configuration-change';

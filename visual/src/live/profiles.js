@@ -47,7 +47,7 @@ export function verification(record) {
 }
 
 export function inputProfile(source, { name, offset, curveText = '', checked = null,
-  microphone = '', serial = '', orientation = '', chain = '', calibrationFile = null }) {
+  measurement = null, microphone = '', serial = '', orientation = '', chain = '', calibrationFile = null }) {
   if (!validText(name)) throw new RangeError('Indica un nombre de perfil.');
   if (offset !== null && !finiteIn(offset, -100, 200)) throw new RangeError('Offset fuera de rango.');
   const check = verification(checked);
@@ -57,7 +57,13 @@ export function inputProfile(source, { name, offset, curveText = '', checked = n
   const imported = calibrationFile && parseCalibrationFile(calibrationFile.name, calibrationFile.text, calibrationFile.convention);
   const profile = createProfile({ ...source, offset, curve: imported?.points ?? (curveText.trim() ? parseCurve(curveText) : []) });
   if (profile.curve.some(([, value]) => !finiteIn(value, -60, 60))) throw new RangeError('Corrección frecuencial fuera de rango (±60 dB).');
-  return { ...profile, name: name.trim(), checked: check,
+  const reference = measurement && finiteIn(measurement.referenceDb, 50, 140)
+    && ['A', 'C', 'Z'].includes(measurement.weighting) && ['room', 'calibrator'].includes(measurement.mode)
+    && (measurement.mode === 'room' || (finiteIn(measurement.toneHz, 990, 1010) && finiteIn(measurement.toneShare, .9, 1)))
+    ? { referenceDb: measurement.referenceDb, weighting: measurement.weighting, mode: measurement.mode,
+      ...(measurement.mode === 'calibrator' ? { toneHz: measurement.toneHz, toneShare: measurement.toneShare } : {}) }
+    : null;
+  return { ...profile, ...(reference ? { measurement: reference } : {}), name: name.trim(), checked: check,
     microphone: validText(microphone) ? microphone.trim() : '', serial: validText(serial) ? serial.trim() : '',
     orientation: validText(orientation) ? orientation.trim() : '', chain: validText(chain) ? chain.trim() : '',
     installationId: validText(source.installationId) ? source.installationId : null,

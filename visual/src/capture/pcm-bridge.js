@@ -1,6 +1,6 @@
 // A small, fixed pool transfers channel 1 directly to the analysis worker.
 export class PCMBridge {
-  constructor(port, size = 1024, capacity = 4) {
+  constructor(port, size = 1024, capacity = 8) {
     this.port = port;
     this.size = size;
     this.available = Array.from({ length: capacity }, () => new Float32Array(size));

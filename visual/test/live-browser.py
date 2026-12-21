@@ -1,6 +1,7 @@
 """End-to-end live pipeline with a known stereo stream, without a physical microphone."""
 import json
 import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -103,8 +104,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         settings('Entrada de audio')
         expect(page.get_by_text('Ganancia automática · solicitado: desactivado · reportado: desactivado')).to_be_visible()
         page.get_by_role('button', name='Comprobar PCM y subgraves').click()
-        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('DFT independiente')
-        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('diferencia 0.00 dB')
+        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('DFT equivalente')
+        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('0.00 dB de diferencia')
+        expect(page.get_by_role('dialog').get_by_role('status')).to_contain_text('Balance Parseval')
         close()
 
         settings('Ejemplos espectrales')
@@ -173,6 +175,21 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             expect(page.locator('.meter-value').first).to_contain_text('dB SPL estimado')
         assert page.evaluate('window.captureRequests') == 1
         analysis('RTA')
+        view = page.get_by_label('Visualización')
+        expect(view).to_have_value('band-curve')
+        view.select_option('bands')
+        page.get_by_role('dialog').get_by_role('combobox', name=re.compile('^Bandas')).select_option('48')
+        close()
+        expect(rta.locator('.graph-foot')).to_contain_text('dBFS/banda · 1/48')
+        analysis('RTA')
+        page.get_by_label('Visualización').select_option('continuous')
+        close()
+        expect(rta.locator('.graph-foot')).to_contain_text('dBFS pico/bin')
+        analysis('RTA')
+        page.get_by_label('Visualización').select_option('psd')
+        close()
+        expect(rta.locator('.graph-foot')).to_contain_text('dBFS/Hz')
+        analysis('RTA')
         page.get_by_label('Average (segundos; 0 = Off)').fill('0')
         page.get_by_label('Sensibilidad visual (dB)').fill('30')
         page.get_by_label('Sensibilidad visual (dB)').press('Tab')
@@ -215,6 +232,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert -103 <= int(floor) <= -98, floor
         analysis('Spectrogram 2D')
         expect(page.get_by_label('Piso (dBFS/Hz)')).to_have_value(floor)
+        page.get_by_label('Visualización').select_option('bands')
+        page.get_by_role('dialog').get_by_role('combobox', name=re.compile('^Bandas')).select_option('6')
+        close()
+        expect(spectrogram.locator('.graph-foot')).to_contain_text('dBFS/banda · 1/6')
+        expect(slider).to_have_attribute('aria-valuetext', floor + ' dBFS/banda')
+        analysis('Spectrogram 2D')
         page.get_by_label('Visualización').select_option('difference')
         close()
         expect(spectrogram.locator('.graph-note')).to_contain_text('espectro de referencia del canal 1')
@@ -237,6 +260,23 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert not {'pcm', 'audio', 'deviceId'}.intersection(record)
         assert record['analysis']['fftSize'] == 8192 and record['analysis']['channel'] == 1
         assert record['analysis']['source'] == 'unidentified-system-input'
+        assert len(record['quality']) == record['frames']
+        assert all(item['enbwHz'] > item['binHz'] > 0 and item['hop'] == 2048 for item in record['quality'])
+        close()
+        stop()
+        previous_requests = page.evaluate('window.captureRequests')
+        settings('Entrada de audio')
+        page.get_by_label('Señal de prueba digital').select_option('tone')
+        page.get_by_label('Frecuencia del tono (Hz)').fill('12')
+        page.get_by_role('button', name='Iniciar prueba digital').click()
+        expect(page.locator('#signal')).to_have_text('Prueba digital')
+        assert page.evaluate('window.captureRequests') == previous_requests
+        page.wait_for_timeout(1500)
+        settings('Entrada de audio')
+        page.get_by_role('button', name='Comprobar PCM y subgraves').click()
+        result = page.get_by_role('dialog').get_by_role('status')
+        expect(result).to_contain_text('Periodograma independiente Blackman/Goertzel')
+        expect(result).to_contain_text('0–20 Hz')
         close()
         stop()
         page.evaluate('window.denyCapture = true')
@@ -246,4 +286,4 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert not errors, errors
         assert not external, external
         browser.close()
-        print('chromium: channel 1, feedback, FFT changes, sensitivity, live color gestures, CAL import, +126 dB, stored archive, release and denied permission passed')
+        print('chromium: channel 1, feedback, FFT changes, sensitivity, live color gestures, CAL import, +126 dB, stored archive, digital source, release and denied permission passed')

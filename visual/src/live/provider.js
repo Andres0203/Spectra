@@ -1,3 +1,4 @@
+import { bandKey, bandMode } from './bands.js';
 import { fftSizes } from './analysis.js';
 import { Capture, devices } from '../capture/capture.js';
 import { noSignal } from '../providers.js';
@@ -14,8 +15,8 @@ export class LiveProvider {
     this.frame = noSignal.sample();
     this.id = 0;
     this.epoch = 0;
+    this.bandHistory = {};
     this.history = [];
-    this.spectrumHistory = [];
     this.feedbackHistory = [];
     this.meterHistory = [];
     this.historySlot = null;
@@ -31,13 +32,31 @@ export class LiveProvider {
 
   invalidate(reason) {
     this.epoch++;
+    this.bandHistory = {};
     this.history = [];
-    this.spectrumHistory = [];
     this.feedbackHistory = [];
     this.meterHistory = [];
     this.historySlot = null;
     this.frame = { status: 'invalid', id: ++this.id, reason };
     this.rejectPending(reason);
+  }
+
+  setModules(modules) {
+    const requests = new Map();
+    const archives = new Set();
+    for (const module of modules) {
+      const { mode, bandWidth, averageSeconds } = module.config.analysis;
+      if (!bandMode(mode) || !['rta', 'spectrogram'].includes(module.type)) continue;
+      const key = bandKey(bandWidth, averageSeconds);
+      requests.set(key, { fraction: bandWidth, seconds: averageSeconds });
+      if (module.type === 'spectrogram') archives.add(key);
+    }
+    const next = [...requests.values()];
+    if (JSON.stringify(next) !== JSON.stringify(this.bandRequests)) {
+      this.bandRequests = next;
+      if (this.run?.source) this.run.worker.postMessage({ type: 'band-requests', requests: next });
+    }
+    this.bandArchives = archives;
   }
 
   get fftSize() { return this.run?.fftSize ?? this.inputs.fftSize ?? 8192; }
@@ -57,7 +76,7 @@ export class LiveProvider {
 
   get pendingInputProfile() {
     const source = this.run?.source;
-    if (!source || this.run.profile || this.run.phase === 'stopping' || this.inputs.selected === 'off') return null;
+    if (source?.digital || !source || this.run.profile || this.run.phase === 'stopping' || this.inputs.selected === 'off') return null;
     const matches = this.inputs.profiles.filter(profile => sameProfileRoute(profile, source) &&
       (!source.identified || !profile.installationId));
     return matches.find(profile => profile.id === this.inputs.selected) ?? (matches.length === 1 ? matches[0] : null);
@@ -77,7 +96,7 @@ export class LiveProvider {
 
   get pendingAppleGeneral() {
     const run = this.run;
-    return run?.phase === 'running' && !run.profile && !this.appleGeneralActive
+    return !run?.source?.digital && run?.phase === 'running' && !run.profile && !this.appleGeneralActive
       ? appleGeneralCalibration(this.inputs, run.source) : null;
   }
 
@@ -112,7 +131,7 @@ export class LiveProvider {
 
   applyProfile(profile) {
     const run = this.run;
-    if (!run?.source || !sameProfileRoute(profile, run.source)) return;
+    if (!run?.source || run.source.digital || !sameProfileRoute(profile, run.source)) return;
     const sameCurve = JSON.stringify(run.profile?.curve ?? []) === JSON.stringify(profile.curve);
     run.profile = profile;
     if (!sameCurve) {
@@ -144,7 +163,9 @@ export class LiveProvider {
     this.inputs = inputs;
   }
 
-  get profileSource() { return this.run?.source ?? this.lastSource ?? this.profile; }
+  get profileSource() {
+    return this.run?.source?.digital ? null : this.run?.source ?? this.lastSource ?? this.profile;
+  }
 
   saveProfile(profile) {
     const profiles = this.inputs.profiles.filter(item => item.id !== profile.id);
@@ -163,7 +184,7 @@ export class LiveProvider {
     return true;
   }
 
-  async start() {
+  async start(testSignal = null) {
     if (this.run) return false;
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     const { port1, port2 } = new MessageChannel();
@@ -176,15 +197,20 @@ export class LiveProvider {
     worker.onmessageerror = worker.onerror;
     run.capture = new Capture({ hooks: {
       ready: config => {
-        if (config.devicesAfter.value?.some(item => item.label)) this.reportedDevices = config.devicesAfter.value;
-        this.lastSource = run.source = { ...sourceIdentity(config, this.inputs.gain, this.inputs.deviceId),
-          installationId: this.installationId };
-        run.captureEvidence = { requested: config.mediaAttempts.at(-1)?.constraints.audio,
-          reported: config.track.settings.value };
-        const profile = matchingProfile(this.inputs, run.source);
+        let profile = null;
+        if (testSignal) {
+          run.source = { digital: testSignal.kind, routeLabel: 'Generador digital' };
+        } else {
+          if (config.devicesAfter.value?.some(item => item.label)) this.reportedDevices = config.devicesAfter.value;
+          this.lastSource = run.source = { ...sourceIdentity(config, this.inputs.gain, this.inputs.deviceId),
+            installationId: this.installationId };
+          run.captureEvidence = { requested: config.mediaAttempts.at(-1)?.constraints.audio,
+            reported: config.track.settings.value };
+          profile = matchingProfile(this.inputs, run.source);
+        }
         run.profile = profile;
         run.calibration = calibrationFor(profile, run.source);
-        worker.postMessage({ type: 'init', options: { fs: config.contextHz, fftSize: this.inputs.fftSize ?? 8192, sessionId, source: run.source, profile: profile && { ...profile, offset: null } },
+        worker.postMessage({ type: 'init', options: { fs: config.contextHz, fftSize: this.inputs.fftSize ?? 8192, sessionId, source: run.source, bandRequests: this.bandRequests ?? [], profile: profile && { ...profile, offset: null } },
           port: port2 }, [port2]);
       },
       report: (_id, data, _received, transport) => {
@@ -205,7 +231,7 @@ export class LiveProvider {
       },
     } });
     this.changed();
-    const started = await run.capture.start(48000, sessionId, { deviceId: this.inputs.deviceId, pcm: port1 });
+    const started = await run.capture.start(48000, sessionId, { deviceId: this.inputs.deviceId, pcm: port1, testSignal });
     if (this.run !== run) {
       port1.close();
       port2.close();
@@ -237,8 +263,8 @@ export class LiveProvider {
   finish(run, message) {
     run.worker.terminate();
     this.run = null;
+    this.bandHistory = {};
     this.history = [];
-    this.spectrumHistory = [];
     this.feedbackHistory = [];
     this.meterHistory = [];
     this.historySlot = null;
@@ -264,8 +290,8 @@ export class LiveProvider {
         if (run.fftSize && (run.fftSize !== data.fftSize || data.profileChanged)) {
           // A different frequency grid invalidates histories and differential references.
           this.epoch++;
+          this.bandHistory = {};
           this.history = [];
-          this.spectrumHistory = [];
           this.feedbackHistory = [];
           this.meterHistory = [];
           this.historySlot = null;
@@ -276,6 +302,7 @@ export class LiveProvider {
         run.fftSize = data.fftSize;
         run.sampleRate = data.sampleRate;
         run.frequencies = Array.from(data.frequencies);
+        run.bandGrids = data.bands;
         run.historyStep = data.step * Math.max(1, Math.round(85 / data.step));
         run.blank = new Float32Array(run.frequencies.length).fill(NaN);
         break;
@@ -289,18 +316,22 @@ export class LiveProvider {
           const missing = this.historySlot === null ? 0 : Math.max(0, slot - this.historySlot - 1);
           const blanks = Array(Math.min(missing, capacity - 1)).fill(run.blank);
           this.history = [...this.history, ...blanks, row].slice(-capacity);
-          this.spectrumHistory = [...this.spectrumHistory, ...blanks, values.spectrum].slice(-capacity);
           this.feedbackHistory = [...this.feedbackHistory, ...blanks.map(() => null), values.feedback].slice(-capacity);
           const meterSlot = Math.floor(timeMs / 250);
           if (this.meterHistory.at(-1)?.slot !== meterSlot) {
             this.meterHistory = [...this.meterHistory, { slot: meterSlot, timeMs, meters: values.meters }].slice(-241);
           }
+          this.bandHistory = Object.fromEntries(Array.from(this.bandArchives ?? [], key => [
+            key, [...(this.bandHistory[key] ?? []), ...blanks.map(() => null),
+              values.bandTraces[key]?.levels ?? null].slice(-capacity),
+          ]));
           this.historySlot = slot;
           this.historyEnd = this.lastFrame;
         }
         this.frame = { ...values, status: 'real', id: ++this.id, epoch: this.epoch, timeMs,
           historyEndMs: this.historyEnd, historyIndex: this.historySlot, history: this.history, historyStepMs: run.historyStep,
-          spectrumHistory: this.spectrumHistory, feedbackHistory: this.feedbackHistory, meterHistory: this.meterHistory,
+          digital: run.source.digital, bandHistory: this.bandHistory, bandGrids: run.bandGrids, psd: row,
+          feedbackHistory: this.feedbackHistory, meterHistory: this.meterHistory,
           spectralReference: run.spectralReference,
           fftSize: run.fftSize, fftHz: run.sampleRate / run.fftSize, frequencies: run.frequencies, calibration: run.calibration,
         };
@@ -314,11 +345,11 @@ export class LiveProvider {
         this.invalidate(data.reason ?? data.message);
         break;
       case 'audit':
-        this.resolve('audit', data.result, data.message);
+        this.resolve(data.id, data.result, data.message);
         break;
       case 'offset':
       case 'reference-error':
-        this.resolve('reference', data.offset, data.message);
+        this.resolve('reference', data.referenceQuality ?? data.offset, data.message);
         break;
       case 'example':
         this.resolve(data.id, data.example, data.example ? null : data.message ?? 'Se necesitan más cuadros espectrales válidos en esa frecuencia.');
@@ -348,9 +379,12 @@ export class LiveProvider {
     });
   }
 
-  audit() { return this.request('audit', { type: 'audit' }); }
+  audit() {
+    const id = crypto.randomUUID();
+    return this.request(id, { type: 'audit', id });
+  }
 
-  measure(reference) { return this.request('reference', { type: 'reference', reference }); }
+  measure(reference, options) { return this.request('reference', { type: 'reference', reference, options }); }
 
   async label(hz, label) {
     const id = crypto.randomUUID();

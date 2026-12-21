@@ -39,12 +39,15 @@ export function targetTraces(frame, curve, cache,
   }
   if (cache.levelFrame !== frame || cache.seconds !== averageSeconds || cache.signalFloor !== signalFloor ||
       cache.levelCurve !== curve || cache.smoothing !== smoothing || cache.reference !== reference) {
-    const levels = displaySpectrum(frame, { averageSeconds, smoothing }, cache.measured ??= {});
+    const levels = displaySpectrum(frame.psd ? { ...frame, spectrum: frame.psd } : frame, { averageSeconds, smoothing }, cache.measured ??= {});
     // Qualify signal using the unsmoothed temporal trace. Interpolated neighbours
     // must not turn a narrow source or a silence floor into a broadband reference.
     const qualified = cache.measured.temporal;
     const peak = Math.max(...Array.from(qualified).filter((value, index) => Number.isFinite(reference[index]) && Number.isFinite(value)));
-    const cutoff = Math.max(signalFloor, peak - 35);
+    // The stored qualification floor was calibrated to peak/bin. Convert it
+    // to PSD for the same noise-floor threshold on the Hann display grid.
+    const floor = frame.psd ? signalFloor - 10 * Math.log10(2 * frame.inputSpectrum.enbwHz) : signalFloor;
+    const cutoff = Math.max(floor, peak - 35);
     const eligible = [];
     let first = -1, last = -1;
     for (let index = 0; index < levels.length; index++) {

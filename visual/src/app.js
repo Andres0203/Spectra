@@ -76,12 +76,13 @@ const views = new Views({
   workspace, root: get('workspace'), dock: get('dock'), floats: get('floats'), full: get('maximized'),
   onMenu: id => dialogs.module(id), commit, persist,
   onFrame: frame => {
-    if (currentStatus === frame.status) return;
-    currentStatus = frame.status;
+    const label = frame.digital ? 'Prueba digital' : frameLabels[frame.status];
+    if (currentStatus === label) return;
+    currentStatus = label;
     document.documentElement.dataset.source = frame.status;
-    get('signal').textContent = frameLabels[frame.status];
+    get('signal').textContent = label;
     get('signal').title = frame.reason ?? '';
-    get('mini-signal').textContent = frame.status === 'demo' ? 'Demo' : frameLabels[frame.status];
+    get('mini-signal').textContent = frame.status === 'demo' ? 'Demo' : label;
   },
 });
 const live = new LiveProvider({ storage, notify, changed: () => {
@@ -90,16 +91,17 @@ const live = new LiveProvider({ storage, notify, changed: () => {
   get('demo').disabled = live.active;
   views.invalidate();
 } });
-const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, notify, live });
+const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, notify, live, startTest: startCapture });
 
-get('capture').onclick = async () => {
+async function startCapture(testSignal) {
   if (live.active) return live.stop();
   demo = false;
   get('demo').setAttribute('aria-pressed', 'false');
   views.use(live);
-  try { await live.start(); }
+  try { await live.start(testSignal); }
   catch (error) { views.use(noSignal); notify(error.message); }
-};
+}
+get('capture').onclick = () => startCapture();
 document.addEventListener('visibilitychange', () => { if (document.hidden) void live.stop(); });
 window.addEventListener('pagehide', () => { void live.stop(); });
 

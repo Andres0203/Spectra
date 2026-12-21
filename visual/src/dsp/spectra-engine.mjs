@@ -16,13 +16,14 @@ export class SpectraEngine {
  // Bounded rolling energy buffers.
  this.meters=new Map([...new Set(weightings)].map(w=>[w,new BlockEnergy(fs,w,windows,this.profile?.offset??null)]));this.ring=new Float32Array(n);this.frame=new Float32Array(n);
  const dcLength = fs > 48000 ? 16384 : 8192;
- if (removeDC && n < dcLength) {
+ if (removeDC && n < 8192) {
   this.dcHistory = new Float32Array(dcLength);
+  this.dcDelay = (dcLength - n) / 2;
   this.dcWindow = Float64Array.from({ length: dcLength }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / dcLength));
  }
  this.reset();
  }
- reset(){this.samples=0;this.next=this.n;this.expected=null;this.latest=null;this.fftCount=0;this.rta.reset();this.spectrogram.reset();this.detector.reset();this.dataset.reset();for(const m of this.meters.values())m.reset();}
+ reset(){this.samples=0;this.next=this.dcHistory?.length ?? this.n;this.expected=null;this.latest=null;this.fftCount=0;this.rta.reset();this.spectrogram.reset();this.detector.reset();this.dataset.reset();for(const m of this.meters.values())m.reset();}
  dcReference() {
   if (!this.dcHistory || this.samples < this.dcHistory.length) return undefined;
   const { dcHistory, dcWindow } = this;
@@ -49,19 +50,24 @@ export class SpectraEngine {
    if (this.dcHistory) this.dcHistory[this.samples % this.dcHistory.length] = value;
    this.samples++;
    if (this.samples !== this.next) continue;
-   for (let i = 0; i < this.n; i++) this.frame[i] = this.ring[(this.samples + i) % this.n];
+   const delay = this.dcDelay ?? 0;
+   const ring = this.dcHistory ?? this.ring;
+   const frameStart = this.samples - delay - this.n;
+   for (let i = 0; i < this.n; i++) this.frame[i] = ring[(frameStart + i) % ring.length];
    // A longer DC estimate keeps near-20 Hz energy visible with short FFT windows.
    const raw = this.fft.analyze(this.frame, this.dcReference());
-   const time = (this.samples - this.n / 2) / this.fs;
+   const time = (frameStart + this.n / 2) / this.fs;
+   this.lastRawSpectrum = raw;
+   const quality = this.fft.removeDC ? spectralQuality(raw, this.fft, this.hop) : undefined;
    this.fftCount++;
    const candidates = this.detector.update(raw, time);
-   this.dataset.push(raw, time);
+   this.dataset.push(raw, time, quality);
    const display = this.gains ? { ...raw,
     amplitude: raw.amplitude.map((value, i) => value * this.gains[i]),
     psd: raw.psd.map((value, i) => value * this.gains[i] ** 2),
    } : raw;
-   this.latest = { time, endSample: startSample + this.samples - base, candidates, inputDc: raw.dc,
-    inputSubBassPower: this.fft.removeDC ? integratedPower(raw, 20, 80) : undefined,
+   this.latest = { time, endSample: startSample + this.samples - base - delay, candidates, inputDc: raw.dc,
+    inputSubBassPower: quality?.bassPower, quality,
     rta: this.rta.update(display, this.hop / this.fs), clipped: raw.clipped,
    };
    this.spectrogram.append(display, time);
@@ -74,6 +80,20 @@ export class SpectraEngine {
  read(){return {latest:this.latest,meters:Object.fromEntries([...this.meters].map(([k,m])=>[k,m.read()])),fftCount:this.fftCount};}
  capture(candidate){return this.dataset.capture(candidate,this.sessionId);}
 }
+function spectralQuality(raw, fft, hop) {
+ const infrasonicPower = integratedPower(raw, 0, 20);
+ const bassPower = integratedPower(raw, 20, 80);
+ const enbwHz = fft.fs * fft.energy / fft.sum ** 2;
+ // Flag potentially mixed energy near the 20 Hz boundary, without trying to
+ // subtract it or infer its origin from a windowed spectrum.
+ const boundaryWidth = 2 * raw.binHz;
+ const nearBoundary = integratedPower(raw, Math.max(0, 20 - boundaryWidth), 20);
+ const warnings = [];
+ if (nearBoundary > 1e-12 && nearBoundary >= .1 * bassPower) warnings.push('possible-leakage-at-20-hz');
+ if (boundaryWidth >= 20) warnings.push('insufficient-resolution-below-20-hz');
+ return { infrasonicPower, bassPower, binHz: raw.binHz, enbwHz, hop, warnings };
+}
+
 // Rolling Leq uses completed 10 ms blocks, plus explicit warm-up status.
 class BlockEnergy {
  constructor(fs,type,windows,offset){this.fs=fs;this.filter=new Weighting(fs,type);this.offset=offset;this.block=Math.round(fs*.01);this.windows=windows.map(s=>{const n=Math.round(s*fs/this.block);if(n<1||n>360000)throw new RangeError('rolling window');return {s:n*this.block/fs,buf:new Float64Array(n),sum:0};});this.reset();}

@@ -10,8 +10,8 @@ import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { LivePanels } from './live/panels.js';
 
 export class Dialogs {
-  constructor({ dialog, workspace, views, commit, render, notify, live }) {
-    Object.assign(this, { dialog, workspace, views, commit, render, notify, live });
+  constructor({ dialog, workspace, views, commit, render, notify, live, startTest }) {
+    Object.assign(this, { dialog, workspace, views, commit, render, notify, live, startTest });
     this.live = live;
     this.livePanels = new LivePanels(this, live);
     dialog.setAttribute('aria-labelledby', 'dialog-title');
@@ -245,22 +245,27 @@ export class Dialogs {
       body.append(field('Average (segundos; 0 = Off)', numeric('number', analysis.averageSeconds,
         averageSeconds => update({ averageSeconds }), { min: 0, max: 10, step: .01 })));
     }
-    if ('smoothing' in analysis) {
+    if ('smoothing' in analysis && !['bands', 'band-curve'].includes(analysis.mode)) {
       body.append(field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))));
     }
-    if ('minimum' in analysis) {
+    if (module.type === 'diagnostics') {
+      body.append(field('Escala vertical', select([['auto', 'Automática'], ['manual', 'Manual']], analysis.rangeMode, rangeMode => {
+        update({ rangeMode }); this.module(module.id, 'Analysis');
+      })));
+    }
+    if ('minimum' in analysis && analysis.rangeMode !== 'auto') {
       const scale = (label, key, min, max) => field(label,
         numeric('number', analysis[key], value => { update({ [key]: value }); this.module(module.id, 'Analysis'); },
           { min, max, step: 1 }));
-      body.append(scale('Escala mínima (dB)', 'minimum', -150, analysis.maximum - 1),
-        scale('Escala máxima (dB)', 'maximum', analysis.minimum + 1, 30),
-        scale('Sensibilidad visual (dB)', 'visualSensitivity', -30, 60),
+      body.append(scale('Escala mínima (dB)', 'minimum', module.type === 'diagnostics' && analysis.mode === 'stability' ? 0 : -150, analysis.maximum - 1),
+        scale('Escala máxima (dB)', 'maximum', analysis.minimum + 1, module.type === 'diagnostics' ? 120 : 30));
+      if (module.type !== 'diagnostics') body.append(scale('Sensibilidad visual (dB)', 'visualSensitivity', -30, 60),
         element('p', 'muted', 'Desplaza la escala visible sin cambiar la entrada ni la calibración.'));
     }
     if (modes[module.type]) body.append(field('Visualización', select(modes[module.type], analysis.mode, mode => {
-      update({ mode }); this.module(module.id, 'Analysis');
+      update(module.type === 'diagnostics' ? { mode, minimum: undefined, maximum: undefined } : { mode }); this.module(module.id, 'Analysis');
     })));
-    if (analysis.mode === 'bands') body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => update({ bandWidth }))));
+    if (analysis.mode === 'bands' || analysis.mode === 'band-curve') body.append(field('Bandas', select(bandWidths, analysis.bandWidth, bandWidth => update({ bandWidth }))));
     if (module.type === 'spectrogram' && analysis.mode === 'difference') {
       body.append(element('p', 'muted', 'Compara la densidad actual con un espectro capturado del mismo canal 1. La referencia dura hasta detener la captura.'));
       const status = element('p', 'muted', this.live.sample().spectralReference ? 'Referencia capturada.' : '');
@@ -280,10 +285,11 @@ export class Dialogs {
         field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
           interpolation => update({ interpolation }))),
         field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
-        element('p', 'muted', 'La FFT se comparte con los demás módulos. El detector usa el espectro antes de los ajustes visuales.'));
+        element('p', 'muted', 'El worker integra y promedia la potencia de las bandas en cada cuadro FFT. La trama indica ancho inferior a dos bins. El suavizado fraccional actúa en pico/bin y PSD. Los marcadores conservan su análisis narrowband.'));
       if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
     if (module.type === 'target') {
+      body.append(element('p', 'muted', 'Los puntos objetivo representan la forma relativa de la densidad espectral de potencia. La comparación quita la diferencia de nivel global.'));
       const curve = Object.assign(element('textarea'), { rows: 4, maxLength: 16000, value: targetCurveFor(analysis.targetPreset, analysis.targetCurve),
         placeholder: '20 -6\n1000 0\n20000 -6' });
       const status = element('p', 'muted');
@@ -317,9 +323,10 @@ export class Dialogs {
           const next = key === 'floor' && analysis.threshold === analysis.floor ? { floor: value, threshold: value } : { [key]: value };
           update(next); this.module(module.id, 'Analysis');
         }, { min, max, step: 1 }));
-      if (!['difference', 'feedback'].includes(analysis.mode)) body.append(limit('Piso (dBFS/Hz)', 'floor', -120, analysis.ceiling - 1),
-        limit('Techo (dBFS/Hz)', 'ceiling', analysis.floor + 1, 0),
-        limit('Umbral de color (dBFS/Hz)', 'threshold', analysis.floor, analysis.ceiling));
+      const unit = analysis.mode === 'bands' ? 'dBFS/banda' : 'dBFS/Hz';
+      if (!['difference', 'feedback'].includes(analysis.mode)) body.append(limit(`Piso (${unit})`, 'floor', -120, analysis.ceiling - 1),
+        limit(`Techo (${unit})`, 'ceiling', analysis.floor + 1, 0),
+        limit(`Umbral de color (${unit})`, 'threshold', analysis.floor, analysis.ceiling));
       body.append(
         field('Interpolación visual', select([['smooth', 'Suave'], ['nearest', 'Por banda']], analysis.interpolation,
           interpolation => update({ interpolation }))));
