@@ -1,6 +1,6 @@
 import { bandMean, frequencyBands } from './catalog.js';
 import { clamp, colorAt } from './gradient.js';
-import { averageLevels } from './spectrum.js';
+import { averageLevels, averagedHistory, smoothLevels } from './spectrum.js';
 import { demoMeterLevel } from './providers.js';
 
 export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance, cache) {
@@ -85,28 +85,55 @@ export function drawDensity(ctx, box, frame, appearance, analysis, cache, lower 
 }
 
 export function diagnosticTrace(frame, analysis, cache) {
-  if (analysis.mode === 'drift') {
-    const previous = frame.history.at(-Math.min(frame.history.length, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs)));
-    return frame.spectrum.map((value, index) => value - previous[index]);
+  if (!frame.history?.length) return [];
+  const history = averagedHistory(frame.history, frame, analysis.averageSeconds, cache.average ??= {});
+  const window = Math.min(history.length, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
+  if (cache.history === history && cache.mode === analysis.mode && cache.seconds === analysis.seconds &&
+      cache.smoothing === analysis.smoothing && cache.frequencies === frame.frequencies) return cache.trace;
+  if (cache.smoothing !== analysis.smoothing || cache.frequencies !== frame.frequencies) {
+    cache.rows = new WeakMap();
+    cache.frequencyAverage = {};
   }
-  if (cache.history === frame.history && cache.seconds === analysis.seconds) return cache.trace;
-  const count = Math.min(frame.history.length, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
-  const step = Math.max(1, Math.ceil(count / 48));
-  const samples = [];
-  for (let offset = 1; offset <= count; offset += step) samples.push(frame.history.at(-offset));
-  cache.history = frame.history;
-  cache.seconds = analysis.seconds;
-  cache.trace = frame.frequencies.map((_, index) => {
-    let sum = 0, squares = 0, count = 0;
-    for (const row of samples) {
-      const value = row[index];
-      if (!Number.isFinite(value)) continue;
-      sum += value;
-      squares += value ** 2;
-      count++;
+  const smooth = row => {
+    if (!cache.rows.has(row)) {
+      cache.rows.set(row, smoothLevels(row, frame.frequencies, analysis.smoothing, cache.frequencyAverage));
     }
-    return count ? Math.sqrt(Math.max(0, squares / count - (sum / count) ** 2)) : NaN;
-  });
+    return cache.rows.get(row);
+  };
+  const latest = smooth(history.at(-1));
+  if (analysis.mode === 'balance') {
+    // The bars average the resulting spectrum's power within each displayed group.
+    cache.trace = latest;
+  } else if (analysis.mode === 'drift') {
+    // Compare two spectra with identical settings rather than smoothing a dB delta.
+    let baseline;
+    for (let offset = window; offset > 1; offset--) {
+      const row = history.at(-offset);
+      if (Array.prototype.some.call(row, Number.isFinite)) {
+        baseline = smooth(row);
+        break;
+      }
+    }
+    cache.trace = latest.map((value, index) => value - (baseline?.[index] ?? NaN));
+  } else {
+    const step = Math.max(1, Math.ceil(window / 48));
+    const samples = [];
+    for (let offset = 1; offset <= window; offset += step) samples.push(smooth(history.at(-offset)));
+    // Stability is the standard deviation in dB of the conditioned spectra.
+    cache.trace = frame.frequencies.map((_, index) => {
+      let mean = 0, squares = 0, count = 0;
+      for (const row of samples) {
+        const value = row[index];
+        if (!Number.isFinite(value)) continue;
+        const delta = value - mean;
+        mean += delta / ++count;
+        squares += delta * (value - mean);
+      }
+      return count > 1 ? Math.sqrt(Math.max(0, squares / count)) : NaN;
+    });
+  }
+  Object.assign(cache, { history, mode: analysis.mode, seconds: analysis.seconds,
+    smoothing: analysis.smoothing, frequencies: frame.frequencies });
   return cache.trace;
 }
 
@@ -119,6 +146,7 @@ export function drawBalance(ctx, box, frame, appearance, theme) {
     if (from < 0) continue;
     const end = frame.frequencies.findIndex(hz => hz >= high);
     const db = bandMean(frame.spectrum, from, end < 0 ? frame.frequencies.length : end);
+    if (!Number.isFinite(db)) continue;
     const height = clamp((db + 90) / 90, 0, 1) * Math.max(1, box.h - 26);
     const width = box.w / groups.length;
     const left = box.x + width * index + width * .23;

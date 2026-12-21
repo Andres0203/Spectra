@@ -7,6 +7,21 @@ export const defaultAppleGeneralOffset = 126;
 const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 100;
 const finiteIn = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
 
+export function localInstallation(storage) {
+  const key = 'spectra.visual.calibration-installation.v1';
+  try {
+    const existing = storage.getItem(key);
+    if (validText(existing)) return existing;
+    const identity = globalThis.crypto.randomUUID();
+    storage.setItem(key, identity);
+    return identity;
+  } catch { return null; }
+}
+
+export function sameProfileRoute(profile, source) {
+  return matchesProfile(profile, source) && (!profile.installationId || profile.installationId === source.installationId);
+}
+
 export function sourceIdentity(configuration, gain, deviceId = '') {
   const settings = configuration.track.settings.value ?? {};
   const processing = [settings.autoGainControl, settings.echoCancellation, settings.noiseSuppression];
@@ -45,12 +60,13 @@ export function inputProfile(source, { name, offset, curveText = '', checked = n
   return { ...profile, name: name.trim(), checked: check,
     microphone: validText(microphone) ? microphone.trim() : '', serial: validText(serial) ? serial.trim() : '',
     orientation: validText(orientation) ? orientation.trim() : '', chain: validText(chain) ? chain.trim() : '',
+    installationId: validText(source.installationId) ? source.installationId : null,
     calibrationFile: imported && { name: imported.name, text: imported.text, convention: imported.convention } };
 }
 
 export function matchingProfile(inputs, source) {
-  if (!source.identified || inputs.selected === 'off') return null;
-  const matches = inputs.profiles.filter(profile => matchesProfile(profile, source));
+  if (!source.identified || !source.installationId || inputs.selected === 'off') return null;
+  const matches = inputs.profiles.filter(profile => profile.installationId === source.installationId && sameProfileRoute(profile, source));
   return matches.find(profile => profile.id === inputs.selected) ?? (matches.length === 1 ? matches[0] : null);
 }
 
@@ -58,7 +74,7 @@ export function matchingProfile(inputs, source) {
 // This is operator-confirmed, never a validated calibration or a frequency correction.
 export function appleGeneralCalibration(inputs, source) {
   if (!source || inputs.selected === 'off' || source.automaticProcessingActive ||
-      inputs.profiles.some(profile => matchesProfile(profile, source))) return null;
+      inputs.profiles.some(profile => sameProfileRoute(profile, source))) return null;
   const label = (source.routeLabel ?? '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
   const internal = /^(?:(?:iphone|ipad)(?: built-in)? microphone|built-in (?:iphone|ipad) microphone|microfono (?:integrado )?(?:(?:del|de) )?(?:iphone|ipad))$/.test(label);
   const offset = inputs.appleGeneralOffset ?? defaultAppleGeneralOffset;
@@ -66,7 +82,7 @@ export function appleGeneralCalibration(inputs, source) {
 }
 
 export function calibrationFor(profile, source) {
-  if (!profile || !matchesProfile(profile, source) || profile.offset === null) return { status: 'unavailable' };
+  if (!profile || !sameProfileRoute(profile, source) || profile.offset === null) return { status: 'unavailable' };
   if (!profile.checked || !source.knownUnprocessed) return { status: 'estimated', offset: profile.offset };
   return { status: 'valid', offset: profile.offset, ...profile.checked };
 }

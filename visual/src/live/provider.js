@@ -1,15 +1,15 @@
 import { fftSizes } from './analysis.js';
 import { Capture, devices } from '../capture/capture.js';
-import { matchesProfile } from '../dsp/spectra-calibration.mjs';
 import { noSignal } from '../providers.js';
 import { SpectralArchive } from './dataset.js';
-import { appleGeneralCalibration, calibrationFor, matchingProfile, readInputs, saveInputs, sourceIdentity } from './profiles.js';
+import { appleGeneralCalibration, calibrationFor, localInstallation, matchingProfile, readInputs, sameProfileRoute, saveInputs, sourceIdentity } from './profiles.js';
 
 // The worklet feeds the worker directly. The UI receives bounded display frames and diagnostics.
 export class LiveProvider {
   constructor({ storage, notify, changed }) {
     Object.assign(this, { storage, notify, changed });
     this.inputs = readInputs(storage);
+    this.installationId = localInstallation(storage);
     this.archive = new SpectralArchive(globalThis.indexedDB);
     this.frame = noSignal.sample();
     this.id = 0;
@@ -57,14 +57,19 @@ export class LiveProvider {
 
   get pendingInputProfile() {
     const source = this.run?.source;
-    return source && !source.identified && !this.run.profile && this.run.phase !== 'stopping'
-      ? matchingProfile(this.inputs, { ...source, identified: true }) : null;
+    if (!source || this.run.profile || this.run.phase === 'stopping' || this.inputs.selected === 'off') return null;
+    const matches = this.inputs.profiles.filter(profile => sameProfileRoute(profile, source) &&
+      (!source.identified || !profile.installationId));
+    return matches.find(profile => profile.id === this.inputs.selected) ?? (matches.length === 1 ? matches[0] : null);
   }
 
   confirmInputProfile() {
     const profile = this.pendingInputProfile;
     if (!profile) return false;
-    this.applyProfile(profile);
+    const installationId = this.run.source.installationId;
+    if (!profile.installationId && installationId) {
+      this.saveProfile({ ...profile, installationId });
+    } else this.applyProfile(profile);
     return true;
   }
 
@@ -107,15 +112,13 @@ export class LiveProvider {
 
   applyProfile(profile) {
     const run = this.run;
-    if (!run?.source || !matchesProfile(profile, run.source)) return;
+    if (!run?.source || !sameProfileRoute(profile, run.source)) return;
     const sameCurve = JSON.stringify(run.profile?.curve ?? []) === JSON.stringify(profile.curve);
     run.profile = profile;
-    run.calibration = calibrationFor(profile, run.source);
     if (!sameCurve) {
       run.worker.postMessage({ type: 'profile', profile: { ...profile, offset: null } });
     }
-    if (this.frame.status === 'real') this.frame = { ...this.frame, calibration: run.calibration };
-    this.changed();
+    this.updateCalibration(calibrationFor(profile, run.source));
   }
 
   get diagnostics() { return this.run?.diagnostics ?? this.previousDiagnostics; }
@@ -174,7 +177,10 @@ export class LiveProvider {
     run.capture = new Capture({ hooks: {
       ready: config => {
         if (config.devicesAfter.value?.some(item => item.label)) this.reportedDevices = config.devicesAfter.value;
-        this.lastSource = run.source = sourceIdentity(config, this.inputs.gain, this.inputs.deviceId);
+        this.lastSource = run.source = { ...sourceIdentity(config, this.inputs.gain, this.inputs.deviceId),
+          installationId: this.installationId };
+        run.captureEvidence = { requested: config.mediaAttempts.at(-1)?.constraints.audio,
+          reported: config.track.settings.value };
         const profile = matchingProfile(this.inputs, run.source);
         run.profile = profile;
         run.calibration = calibrationFor(profile, run.source);
@@ -307,6 +313,9 @@ export class LiveProvider {
       case 'error':
         this.invalidate(data.reason ?? data.message);
         break;
+      case 'audit':
+        this.resolve('audit', data.result, data.message);
+        break;
       case 'offset':
       case 'reference-error':
         this.resolve('reference', data.offset, data.message);
@@ -338,6 +347,8 @@ export class LiveProvider {
       this.run.worker.postMessage(data);
     });
   }
+
+  audit() { return this.request('audit', { type: 'audit' }); }
 
   measure(reference) { return this.request('reference', { type: 'reference', reference }); }
 

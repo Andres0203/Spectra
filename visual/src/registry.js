@@ -1,3 +1,4 @@
+import { targetPresets } from './target-presets.js';
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
 import { parseCurve } from './dsp/spectra-calibration.mjs';
@@ -14,10 +15,10 @@ export const metrics = {
 
 export const registry = {
   rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false } },
-  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '', averageSeconds: 1, signalFloor: -78 } },
+  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '', targetPreset: 'Custom', smoothing: 'Off', smoothTarget: false, averageSeconds: 1, signalFloor: -78 } },
   spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -112, ceiling: -42, threshold: -112, averageSeconds: 0, interpolation: 'smooth' } },
   persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', averageSeconds: 0 } },
-  diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12' } },
+  diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
   waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas', averageSeconds: 0 } },
   meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110 } },
   history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
@@ -56,11 +57,11 @@ export function normalizeConfig(type, candidate, floating = false) {
   if (type === 'rta') {
     analysis.feedback = input.feedback === true;
     analysis.peakHold = input.peakHold === true;
-    analysis.smoothing = pick(input.smoothing ?? input.bands, octaveSmoothing, defaults.smoothing);
     analysis.interpolation = pick(input.interpolation, ['curve', 'linear'], defaults.interpolation);
     analysis.resolution = pick(input.resolution, ['2048', '4096', '8192', '16384'], defaults.resolution);
     analysis.averaging = Math.round(number(input.averaging, defaults.averaging, 1, 32));
   }
+  if ('smoothing' in defaults) analysis.smoothing = pick(input.smoothing ?? input.bands, octaveSmoothing, defaults.smoothing);
   if ('averageSeconds' in defaults) {
     const legacy = type === 'rta' && Number.isFinite(input.averaging)
       ? input.averaging > 1 ? input.averaging / 12 : 0 : defaults.averageSeconds;
@@ -72,6 +73,8 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.visualSensitivity = number(input.visualSensitivity, 0, -30, 60);
   }
   if (type === 'target') {
+    analysis.targetPreset = pick(input.targetPreset, targetPresets, defaults.targetPreset);
+    analysis.smoothTarget = input.smoothTarget === true;
     analysis.signalFloor = number(input.signalFloor, defaults.signalFloor, -100, -25);
     analysis.tolerance = number(input.tolerance, defaults.tolerance, .5, 12);
     if (typeof input.targetCurve === 'string' && input.targetCurve.trim() && input.targetCurve.length <= 16000) {

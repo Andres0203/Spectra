@@ -63,12 +63,14 @@ self.onmessage = ({ data }) => {
         break;
       case 'reference': analysis.measure(data.reference); break;
       case 'cancel-reference': analysis.cancelReference(); break;
+      case 'audit': postMessage({ type: 'audit', result: analysis.audit() }); break;
       case 'example': postMessage({ type: 'example', id: data.id, example: analysis.example(data.hz, data.label) }); break;
     }
   } catch (error) {
     const message = error.message;
     if (data.type === 'init') postMessage({ type: 'fatal', message });
     else if (data.type === 'reference') postMessage({ type: 'reference-error', message });
+    else if (data.type === 'audit') postMessage({ type: 'audit', message });
     else if (data.type === 'example') postMessage({ type: 'example', id: data.id, message });
     else fail(error);
   }

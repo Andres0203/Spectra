@@ -1,7 +1,11 @@
 import { button, decimalWheel, element, field, numeric, select } from '../ui.js';
 import { metrics } from '../registry.js';
 import { parseCalibrationFile } from './calibration-file.js';
-import { inputProfile } from './profiles.js';
+import { inputProfile, sameProfileRoute } from './profiles.js';
+
+const levelText = db => Number.isFinite(db) ? db.toFixed(1) + ' dBFS' : 'sin energía';
+const amplitudeText = value => levelText(20 * Math.log10(Math.abs(value)));
+const reported = value => value === false ? 'desactivado' : value === true ? 'activo' : 'sin informar';
 
 function textInput(value, placeholder = '') {
   return Object.assign(element('input'), { value, placeholder, maxLength: 100 });
@@ -47,7 +51,7 @@ export class LivePanels {
         dialogs.actions(body, [['Confirmar ' + live.pendingInputProfile.name + ' para esta captura', () => {
           if (live.confirmInputProfile()) this.input();
         }]]);
-        body.append(element('p', 'muted', 'Comprueba que estás usando el mismo micrófono y la misma ganancia antes de aplicar el perfil.'));
+        body.append(element('p', 'muted', 'Comprueba que esta es la misma unidad, micrófono y ganancia del perfil antes de aplicarlo.'));
       }
       this.appleGeneralControls(body, () => this.input());
       const diagnostics = live.diagnostics;
@@ -57,15 +61,45 @@ export class LivePanels {
           diagnostics.validFrames + ' muestras válidas',
           diagnostics.gaps + ' discontinuidades',
           diagnostics.invalidObservations + ' observaciones inválidas',
+          diagnostics.missingMessages + ' reportes perdidos',
         ].join(' · ')));
+      }
+      const evidence = live.run?.captureEvidence;
+      if (evidence) {
+        const options = [['autoGainControl', 'Ganancia automática'], ['echoCancellation', 'Cancelación de eco'],
+          ['noiseSuppression', 'Reducción de ruido']];
+        for (const [key, label] of options) {
+          body.append(element('p', 'muted', label + ' · solicitado: ' + reported(evidence.requested?.[key]) +
+            ' · reportado: ' + reported(evidence.reported?.[key])));
+        }
+        body.append(element('p', 'muted', 'Los ajustes reportados describen la pista Web Audio. El sistema puede aplicar procesamiento adicional.'));
       }
       const signal = live.sample();
       if (signal.status === 'real' && signal.inputSpectrum) {
         const { dc, subBassDbfs } = signal.inputSpectrum;
-        const dcDb = 20 * Math.log10(Math.abs(dc));
-        const db = value => Number.isFinite(value) ? value.toFixed(1) + ' dBFS' : 'sin energía';
-        body.append(element('p', 'muted', 'Canal 1 · DC de la ventana: ' + db(dcDb) +
-          ' · Energía de 20 a 80 Hz tras separar DC, antes de aplicar el perfil: ' + db(subBassDbfs)));
+        body.append(element('p', 'muted', 'Canal 1 · DC de la ventana: ' + amplitudeText(dc) +
+          ' · Energía de 20 a 80 Hz tras separar DC, antes de aplicar el perfil: ' + levelText(subBassDbfs)));
+        const result = element('p', 'muted');
+        result.setAttribute('role', 'status');
+        const audit = button('Comprobar PCM y subgraves', async () => {
+          audit.disabled = true;
+          result.textContent = 'Comparando la FFT con la DFT del mismo bloque…';
+          try {
+            const window = await live.audit();
+            const dsp = 10 * Math.log10(window.fftBandPower);
+            const independent = 10 * Math.log10(window.bandPower);
+            const delta = Math.abs(dsp - independent);
+            const difference = Math.max(dsp, independent) < -120 ? 'ambas por debajo de −120 dBFS' :
+              Number.isFinite(delta) ? 'diferencia ' + delta.toFixed(2) + ' dB' : 'diferencia fuera de escala';
+            result.textContent = 'PCM ' + window.startSample + '–' + (window.endSample - 1) + ' · ' +
+              window.samples + ' muestras a ' + window.sampleRate + ' Hz · RMS ' + amplitudeText(window.rms) +
+              ' · pico ' + amplitudeText(window.peak) + ' · media ' + amplitudeText(window.mean) +
+              ' · DC retirada ' + amplitudeText(window.removedDc) +
+              ' · 20–80 Hz FFT ' + levelText(dsp) + ' · DFT independiente ' + levelText(independent) + ' · ' + difference;
+          } catch (error) { result.textContent = error.message; }
+          finally { audit.disabled = false; }
+        });
+        body.append(audit, result);
       }
       body.append(element('p', 'muted', live.active
         ? 'Detén la captura para cambiar la entrada. Los perfiles dependen del dispositivo, la ganancia y los ajustes reportados.'
@@ -130,8 +164,7 @@ export class LivePanels {
       });
       return;
     }
-    const prior = live.profile?.sourceId === source.sourceId && live.profile.gainId === source.gainId &&
-      live.profile.sampleRate === source.sampleRate ? live.profile : null;
+    const prior = live.profile && sameProfileRoute(live.profile, source) ? live.profile : null;
     dialogs.show('Perfil y offset SPL', body => {
       const name = textInput(prior?.name ?? (live.inputs.deviceId ? 'Entrada seleccionada' : 'Micrófono interno'));
       const offset = decimalWheel('Offset (dB)', prior?.offset, { min: -100, max: 200 });

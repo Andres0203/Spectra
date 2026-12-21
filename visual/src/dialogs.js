@@ -1,3 +1,4 @@
+import { targetCurveFor, targetPresets } from './target-presets.js';
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
 import { cssGradient, paletteStops } from './gradient.js';
@@ -244,6 +245,9 @@ export class Dialogs {
       body.append(field('Average (segundos; 0 = Off)', numeric('number', analysis.averageSeconds,
         averageSeconds => update({ averageSeconds }), { min: 0, max: 10, step: .01 })));
     }
+    if ('smoothing' in analysis) {
+      body.append(field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))));
+    }
     if ('minimum' in analysis) {
       const scale = (label, key, min, max) => field(label,
         numeric('number', analysis[key], value => { update({ [key]: value }); this.module(module.id, 'Analysis'); },
@@ -273,7 +277,6 @@ export class Dialogs {
             try { this.live.setResolution(Number(resolution)); }
             catch (error) { this.notify(error.message); }
           })),
-        field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))),
         field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
           interpolation => update({ interpolation }))),
         field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
@@ -281,11 +284,18 @@ export class Dialogs {
       if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
     if (module.type === 'target') {
-      const curve = Object.assign(element('textarea'), { rows: 4, maxLength: 16000, value: analysis.targetCurve,
+      const curve = Object.assign(element('textarea'), { rows: 4, maxLength: 16000, value: targetCurveFor(analysis.targetPreset, analysis.targetCurve),
         placeholder: '20 -6\n1000 0\n20000 -6' });
       const status = element('p', 'muted');
       status.setAttribute('role', 'status');
-      body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
+      const preset = select(targetPresets, analysis.targetPreset, targetPreset => {
+        update({ targetPreset });
+        curve.value = targetCurveFor(targetPreset, this.workspace.find(module.id).config.analysis.targetCurve);
+        status.textContent = '';
+      });
+      body.append(field('Preset de curva objetivo', preset),
+        field('Suavizar también la referencia', checkbox(analysis.smoothTarget, smoothTarget => update({ smoothTarget }))),
+        field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
         tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })),
         field('Curva objetivo (Hz y dB)', curve),
         field('Umbral mínimo de señal (dBFS)', numeric('number', analysis.signalFloor,
@@ -295,7 +305,8 @@ export class Dialogs {
       this.actions(body, [['Guardar curva objetivo', () => {
         try {
           if (curve.value.trim()) parseCurve(curve.value);
-          update({ targetCurve: curve.value });
+          update({ targetCurve: curve.value, targetPreset: 'Custom' });
+          preset.value = 'Custom';
           status.textContent = curve.value.trim() ? 'Curva guardada.' : 'Curva eliminada.';
         } catch { status.textContent = 'Introduce al menos dos frecuencias distintas con niveles válidos.'; }
       }]]);
@@ -415,9 +426,12 @@ export class Dialogs {
     this.show('Calibración SPL', body => {
       const status = this.live.sample().calibration?.status;
       const pending = this.live.pendingInputProfile;
-      if (pending) this.actions(body, [['Confirmar ' + pending.name + ' para esta captura', () => {
-        if (this.live.confirmInputProfile()) this.calibration();
-      }]]);
+      if (pending) {
+        body.append(element('p', 'muted', 'Confirma el perfil solo en la misma unidad, micrófono y ganancia en los que se calibró.'));
+        this.actions(body, [['Confirmar ' + pending.name + ' para esta captura', () => {
+          if (this.live.confirmInputProfile()) this.calibration();
+        }]]);
+      }
       this.livePanels.appleGeneralControls(body, () => this.calibration());
       const offset = this.live.appleGeneralActive ? this.live.run.calibration.offset : this.live.profile?.offset;
       body.append(element('p', '', status === 'valid' ? 'Perfil con verificación física registrada' :

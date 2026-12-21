@@ -25,23 +25,30 @@ export function displaySpectrum(frame, analysis, cache) {
   const { smoothing = 'Off' } = analysis;
   if (cache.frequencies !== frame.frequencies) {
     cache.frequencies = frame.frequencies;
-    cache.smoothing = null;
     cache.frame = null;
     cache.average = {};
-  }
-  const changedSmoothing = cache.smoothing !== smoothing;
-  if (changedSmoothing) {
-    cache.smoothing = smoothing;
-    cache.kernel = smoothing === 'Off' ? null : smoothingKernel(frame.frequencies, 1 / Number(smoothing.slice(2)));
   }
   const seconds = analysis.averageSeconds ?? (analysis.averaging > 1 ? analysis.averaging / 12 : 0);
   if (cache.frame !== frame || cache.seconds !== seconds) {
     cache.temporal = averageLevels(raw, seconds, frame.timeMs, frame.epoch, cache.average ??= {});
-  } else if (!changedSmoothing) return cache.levels;
-  const temporal = cache.temporal;
-  const power = cache.kernel ? temporal.map(value => Number.isFinite(value) ? 10 ** (value / 10) : NaN) : null;
-  cache.levels = cache.kernel ? cache.kernel.map(({ left, weights }, index) => {
-    if (!Number.isFinite(temporal[index])) return NaN;
+  }
+  cache.frame = frame;
+  cache.seconds = seconds;
+  return smoothLevels(cache.temporal, frame.frequencies, smoothing, cache.frequencyAverage ??= {});
+}
+
+export function smoothLevels(levels, frequencies, smoothing = 'Off', cache = {}) {
+  if (smoothing === 'Off') return levels;
+  if (cache.frequencies !== frequencies || cache.smoothing !== smoothing) {
+    cache.frequencies = frequencies;
+    cache.smoothing = smoothing;
+    cache.kernel = smoothingKernel(frequencies, 1 / Number(smoothing.slice(2)));
+    cache.input = null;
+  }
+  if (cache.input === levels) return cache.result;
+  const power = Float64Array.from(levels, value => value === -Infinity ? 0 : Number.isFinite(value) ? 10 ** (value / 10) : NaN);
+  cache.result = cache.kernel.map(({ left, weights }, index) => {
+    if (Number.isNaN(power[index])) return NaN;
     let weighted = 0, total = 0;
     weights.forEach((weight, i) => {
       const value = power[left + i];
@@ -49,11 +56,10 @@ export function displaySpectrum(frame, analysis, cache) {
       weighted += weight * value;
       total += weight;
     });
-    return total ? 10 * Math.log10(Math.max(Number.MIN_VALUE, weighted / total)) : NaN;
-  }) : temporal;
-  cache.frame = frame;
-  cache.seconds = seconds;
-  return cache.levels;
+    return total ? 10 * Math.log10(weighted / total) : NaN;
+  });
+  cache.input = levels;
+  return cache.result;
 }
 
 

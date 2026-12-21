@@ -98,7 +98,7 @@ test('CAL, TXT and CSV import preserve their source and do not apply offsets to 
   assert.deepEqual(parseCalibrationFile('test.csv', 'Frequency, dB\n20, -2\n1000, 1', 'response').points, [[20, 2], [1000, -1]]);
   assert.throws(() => parseCalibrationFile('duplicate.txt', '20 -1\n20 1'));
   assert.throws(() => parseCalibrationFile('bad.txt', '20 -1\n1000 bad'));
-  const input = { sourceId: 'usb', gainId: 'fixed', sampleRate: 48000, identified: true };
+  const input = { sourceId: 'usb', gainId: 'fixed', sampleRate: 48000, identified: true, installationId: 'local-ipad' };
   const file = { name: 'test.csv', text: '20,-1\n1000,1', convention: 'correction' };
   const profile = { id: 'mic', ...inputProfile(input, { name: 'Mic', offset: 126, orientation: '90°', calibrationFile: file }) };
   const storage = { setItem(_key, value) { this.value = value; }, getItem() { return this.value; } };

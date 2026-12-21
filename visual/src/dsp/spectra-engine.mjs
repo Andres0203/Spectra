@@ -43,6 +43,7 @@ export class SpectraEngine {
   this.expected = startSample + pcm.length;
   for (const meter of this.meters.values()) meter.push(pcm);
   let produced = 0;
+  const base = this.samples;
   for (const value of pcm) {
    this.ring[this.samples % this.n] = value;
    if (this.dcHistory) this.dcHistory[this.samples % this.dcHistory.length] = value;
@@ -59,7 +60,7 @@ export class SpectraEngine {
     amplitude: raw.amplitude.map((value, i) => value * this.gains[i]),
     psd: raw.psd.map((value, i) => value * this.gains[i] ** 2),
    } : raw;
-   this.latest = { time, candidates, inputDc: raw.dc,
+   this.latest = { time, endSample: startSample + this.samples - base, candidates, inputDc: raw.dc,
     inputSubBassPower: this.fft.removeDC ? integratedPower(raw, 20, 80) : undefined,
     rta: this.rta.update(display, this.hop / this.fs), clipped: raw.clipped,
    };

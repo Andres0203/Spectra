@@ -186,9 +186,9 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     polyline(ctx, points.map(point => point.value), index => x + points[index].position * w, plotY);
     ctx.stroke();
   } else if (diagnostic && spectrumHistory?.length) {
-    if (balance) drawBalance(ctx, box, frame, appearance, theme);
+    const trace = diagnosticTrace({ ...frame, history: spectrumHistory }, analysis, cache.diagnostic ??= {});
+    if (balance) drawBalance(ctx, box, { ...frame, spectrum: trace }, appearance, theme);
     else {
-      const trace = diagnosticTrace({ ...frame, history: spectrumHistory }, analysis, cache.diagnostic ??= {});
       polyline(ctx, trace, plotX, plotY);
       ctx.stroke();
     }

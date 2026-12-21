@@ -1,3 +1,4 @@
+import { auditPcm } from './pcm-audit.js';
 import { RTA } from '../dsp/spectra-rta.mjs';
 import { SpectraEngine } from '../dsp/spectra-engine.mjs';
 import { estimateOffset } from '../dsp/spectra-calibration.mjs';
@@ -100,6 +101,14 @@ export class LiveAnalysis {
       inputSpectrum: { dc: latest.inputDc, subBassDbfs: 10 * Math.log10(latest.inputSubBassPower) },
       feedback: latest.candidates.map(({ hz, level, status, score }) => ({ hz, level, strength: score / 100, severity: status === 'high' ? 'high' : 'warn' })),
     } };
+  }
+
+  audit() {
+    const { latest, frame } = this.engine;
+    if (!latest) throw new Error('Todavía no hay una ventana PCM continua.');
+    const result = auditPcm(frame, this.fs, latest.inputDc);
+    return { ...result, fftBandPower: latest.inputSubBassPower, removedDc: latest.inputDc,
+      startSample: latest.endSample - result.samples, endSample: latest.endSample };
   }
 
   example(hz, label) {
