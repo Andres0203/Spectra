@@ -1,6 +1,9 @@
 name: Deploy Spectra to Pages
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pages.yml']
 
 permissions: {}
 
@@ -26,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: refs/heads/feature/02-functional-integration
+          ref: refs/heads/feature/03-feedback-intelligence
           path: visual-source
           persist-credentials: false
       - uses: actions/setup-node@v5
