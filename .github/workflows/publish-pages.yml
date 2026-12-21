@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: refs/heads/feature/01-1-visual-workspace
+          ref: refs/heads/feature/02-functional-integration
           path: visual-source
           persist-credentials: false
       - uses: actions/setup-node@v5
