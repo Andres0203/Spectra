@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import traceback
 from functools import partial
@@ -440,7 +441,7 @@ with sync_playwright() as p:
                 if kind in {'spectrogram', 'waterfall', 'target', 'persistence'}:
                     expect(module.locator('.graph-foot')).to_contain_text('dBFS pico/bin')
                 representation.select_option('bands')
-                page.get_by_role('dialog').locator('label').filter(has_text='Bandas').locator('select').select_option('48')
+                page.get_by_role('dialog').get_by_role('combobox', name=re.compile('^Bandas')).select_option('48')
                 expect(module.locator('.graph-foot')).to_contain_text('1/48 oct')
                 if kind == 'persistence':
                     persistence_id = module.get_attribute('data-module')
