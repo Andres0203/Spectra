@@ -285,6 +285,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Dock', exact=True).click()
     expect(page.locator('.floats .module')).to_have_count(3)
     card.locator('.module-menu').click()
+    page.get_by_role('button', name='Appearance', exact=True).click()
     page.get_by_role('button', name='Editar colores').click()
     page.get_by_role('button', name='Agregar punto').click()
     assert page.locator('.stop').count() == 8
@@ -410,11 +411,13 @@ with sync_playwright() as p:
     assert menu.bounding_box()['width'] >= 44 and menu.bounding_box()['height'] >= 44
     auto_height = chart.bounding_box()['height']
     menu.tap()
+    page.get_by_role('button', name='Appearance', exact=True).tap()
     page.get_by_label('Encabezado').select_option('compact')
     page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
     compact_height = chart.bounding_box()['height']
     assert compact_height <= auto_height - 25
     menu.tap()
+    page.get_by_role('button', name='Appearance', exact=True).tap()
     page.get_by_label('Encabezado').select_option('hidden')
     page.locator('dialog').get_by_role('button', name='Cerrar', exact=True).tap()
     assert chart.bounding_box()['height'] >= compact_height + 25

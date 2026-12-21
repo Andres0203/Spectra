@@ -212,3 +212,12 @@ input[type="color"] { width: 48px; padding: 2px !important; }
 .decimal-wheel button { touch-action: none; min-height: 44px; color: var(--muted); font-size: 12px; }
 .decimal-wheel .decimal-centre { width: 100%; min-height: 44px; text-align: center; color: var(--action); }
 .graph-note.reference-needed { left: 16px; right: 49px; top: 50%; text-align: center; transform: translateY(-50%); }
+
+
+.spectrogram-limits {
+  position: absolute; inset: 13px 3px 24px auto; display: flex; gap: 1px; z-index: 1;
+}
+.spectrogram-limits input {
+  writing-mode: vertical-lr; direction: rtl; width: 17px; min-width: 0; height: 100%;
+  margin: 0; padding: 0; touch-action: none; accent-color: var(--action);
+}

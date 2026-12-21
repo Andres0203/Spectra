@@ -14,10 +14,62 @@ export class SpectraEngine {
  this.profile=profile&&source&&source.sampleRate===fs&&matchesProfile(profile,source)?profile:null;
  this.gains=this.profile?.curve.length?Float64Array.from({length:n/2+1},(_,i)=>10**(correctionAt(this.profile.curve,i*fs/n)/20)):null;
  // Bounded rolling energy buffers.
- this.meters=new Map([...new Set(weightings)].map(w=>[w,new BlockEnergy(fs,w,windows,this.profile?.offset??null)]));this.ring=new Float32Array(n);this.frame=new Float32Array(n);this.reset();
+ this.meters=new Map([...new Set(weightings)].map(w=>[w,new BlockEnergy(fs,w,windows,this.profile?.offset??null)]));this.ring=new Float32Array(n);this.frame=new Float32Array(n);
+ const dcLength = fs > 48000 ? 16384 : 8192;
+ if (removeDC && n < dcLength) {
+  this.dcHistory = new Float32Array(dcLength);
+  this.dcWindow = Float64Array.from({ length: dcLength }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / dcLength));
+ }
+ this.reset();
  }
  reset(){this.samples=0;this.next=this.n;this.expected=null;this.latest=null;this.fftCount=0;this.rta.reset();this.spectrogram.reset();this.detector.reset();this.dataset.reset();for(const m of this.meters.values())m.reset();}
- push(pcm,startSample=this.expected??0){if(!Number.isSafeInteger(startSample)||startSample<0||!Number.isSafeInteger(startSample+pcm.length))throw new RangeError('sample index');for(const x of pcm)if(!Number.isFinite(x)||Math.abs(x)>1)throw new RangeError('PCM outside normalized range');const gap=this.expected!==null&&startSample!==this.expected;if(gap)this.reset();this.expected=startSample+pcm.length;for(const m of this.meters.values())m.push(pcm);let produced=0;for(const x of pcm){this.ring[this.samples%this.n]=x;this.samples++;if(this.samples===this.next){for(let i=0;i<this.n;i++)this.frame[i]=this.ring[(this.samples+i)%this.n];const raw=this.fft.analyze(this.frame),time=(this.samples-this.n/2)/this.fs;this.fftCount++;const candidates=this.detector.update(raw,time);this.dataset.push(raw,time);let display=raw;if(this.gains){display={...raw,amplitude:raw.amplitude.map((v,i)=>v*this.gains[i]),psd:raw.psd.map((v,i)=>v*this.gains[i]**2)};}this.latest={time,candidates,inputDc:raw.dc,inputSubBassPower:this.fft.removeDC?integratedPower(raw,20,80):undefined,rta:this.rta.update(display,this.hop/this.fs),clipped:raw.clipped};this.spectrogram.append(display,time);this.next+=this.hop;produced++;}}return {gap,produced};}
+ dcReference() {
+  if (!this.dcHistory || this.samples < this.dcHistory.length) return undefined;
+  const { dcHistory, dcWindow } = this;
+  const size = dcHistory.length;
+  const offset = this.samples % size;
+  let sum = 0;
+  for (let i = 0; i < size; i++) sum += dcWindow[i] * dcHistory[(offset + i) % size];
+  return 2 * sum / size;
+ }
+
+ push(pcm, startSample = this.expected ?? 0) {
+  if (!Number.isSafeInteger(startSample) || startSample < 0 || !Number.isSafeInteger(startSample + pcm.length)) {
+   throw new RangeError('sample index');
+  }
+  for (const value of pcm) if (!Number.isFinite(value) || Math.abs(value) > 1) throw new RangeError('PCM outside normalized range');
+  const gap = this.expected !== null && startSample !== this.expected;
+  if (gap) this.reset();
+  this.expected = startSample + pcm.length;
+  for (const meter of this.meters.values()) meter.push(pcm);
+  let produced = 0;
+  for (const value of pcm) {
+   this.ring[this.samples % this.n] = value;
+   if (this.dcHistory) this.dcHistory[this.samples % this.dcHistory.length] = value;
+   this.samples++;
+   if (this.samples !== this.next) continue;
+   for (let i = 0; i < this.n; i++) this.frame[i] = this.ring[(this.samples + i) % this.n];
+   // A longer DC estimate keeps near-20 Hz energy visible with short FFT windows.
+   const raw = this.fft.analyze(this.frame, this.dcReference());
+   const time = (this.samples - this.n / 2) / this.fs;
+   this.fftCount++;
+   const candidates = this.detector.update(raw, time);
+   this.dataset.push(raw, time);
+   const display = this.gains ? { ...raw,
+    amplitude: raw.amplitude.map((value, i) => value * this.gains[i]),
+    psd: raw.psd.map((value, i) => value * this.gains[i] ** 2),
+   } : raw;
+   this.latest = { time, candidates, inputDc: raw.dc,
+    inputSubBassPower: this.fft.removeDC ? integratedPower(raw, 20, 80) : undefined,
+    rta: this.rta.update(display, this.hop / this.fs), clipped: raw.clipped,
+   };
+   this.spectrogram.append(display, time);
+   this.next += this.hop;
+   produced++;
+  }
+  return { gap, produced };
+ }
+
  read(){return {latest:this.latest,meters:Object.fromEntries([...this.meters].map(([k,m])=>[k,m.read()])),fftCount:this.fftCount};}
  capture(candidate){return this.dataset.capture(candidate,this.sessionId);}
 }

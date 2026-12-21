@@ -1,5 +1,6 @@
 import { button, decimalWheel, element, field, numeric, select } from '../ui.js';
 import { metrics } from '../registry.js';
+import { parseCalibrationFile } from './calibration-file.js';
 import { inputProfile } from './profiles.js';
 
 function textInput(value, placeholder = '') {
@@ -17,18 +18,37 @@ export class LivePanels {
       if (deviceId) choices.push([deviceId, 'Entrada guardada']);
       const picker = select(choices, deviceId, () => {});
       const gainInput = textInput(gain, 'Identifica el ajuste físico de ganancia');
-      const profilePicker = select([['', 'Sin perfil'], ...profiles.map(({ id, name }) => [id, name])], selected, () => {});
+      const profilePicker = select([['', 'Automático'], ['off', 'Sin perfil'], ...profiles.map(({ id, name }) => [id, name])], selected, () => {});
       const controls = [picker, gainInput, profilePicker];
       for (const control of controls) control.disabled = live.active;
       body.append(field('Dispositivo', picker), field('Identificador de ganancia', gainInput), field('Perfil de entrada', profilePicker));
-      if (!live.active) void live.listDevices().then(items => {
+      const populate = items => {
         for (const { deviceId: id, label } of items) {
           if (!id) continue;
           const option = Array.from(picker.options).find(item => item.value === id);
           if (option) option.textContent = label ?? 'Entrada guardada';
           else picker.append(new Option(label ?? 'Entrada ' + picker.options.length, id));
         }
-      });
+      };
+      void live.listDevices().then(populate);
+      if (!live.active) {
+        const grant = button('Consultar entradas con permiso', async () => {
+          grant.disabled = true;
+          try { populate(await live.listDevices({ permission: true })); }
+          catch (error) { dialogs.notify(error.message); }
+          finally { grant.disabled = false; }
+        });
+        body.append(grant);
+      }
+      body.append(element('p', 'muted', 'Safari solo permite elegir las entradas que enumera. Si iPadOS presenta los micrófonos internos como una sola entrada, no se puede seleccionar ni verificar frontal o trasero. Las interfaces externas usan el canal 1.'));
+      if (live.run?.source) body.append(element('p', 'muted', 'Entrada activa: ' +
+        (live.run.source.routeLabel || 'Ruta de audio del sistema')));
+      if (live.pendingInputProfile) {
+        dialogs.actions(body, [['Confirmar ' + live.pendingInputProfile.name + ' para esta captura', () => {
+          if (live.confirmInputProfile()) this.input();
+        }]]);
+        body.append(element('p', 'muted', 'Comprueba que estás usando el mismo micrófono y la misma ganancia antes de aplicar el perfil.'));
+      }
       const diagnostics = live.diagnostics;
       if (diagnostics?.rateHz) {
         body.append(element('p', 'muted', [
@@ -86,11 +106,45 @@ export class LivePanels {
         rows: 3, maxLength: 16000, value: prior?.curve.map(point => point.join(' ')).join('\n') ?? '',
         placeholder: 'Frecuencia en Hz y corrección aditiva en dB',
       });
+      const microphone = textInput(prior?.microphone ?? '', 'Modelo del micrófono');
+      const serial = textInput(prior?.serial ?? '');
+      const orientation = textInput(prior?.orientation ?? '', 'Por ejemplo, trasero, 0° o 90°');
+      const chain = textInput(prior?.chain ?? '', 'Interfaz, canal y ajuste físico');
+      const file = Object.assign(element('input'), { type: 'file', accept: '.cal,.txt,.csv' });
+      let imported = prior?.calibrationFile ?? null;
+      let readingFile = false;
+      const convention = select([['correction', 'Corrección aditiva (+dB suma)'],
+        ['response', 'Respuesta medida (se invierte el signo)']], imported?.convention ?? 'correction', () => {
+        if (imported) loadCalibration(imported.name, imported.text);
+      });
+      const fileStatus = element('p', 'muted', imported ? 'Archivo asociado: ' + imported.name : '');
+      const loadCalibration = (filename, text) => {
+        const parsed = parseCalibrationFile(filename, text, convention.value);
+        imported = { name: parsed.name, text: parsed.text, convention: parsed.convention };
+        curve.value = parsed.points.map(point => point.join(' ')).join('\n');
+        fileStatus.textContent = 'Archivo asociado: ' + parsed.name + ' · ' + parsed.points.length + ' frecuencias';
+      };
+      curve.addEventListener('input', () => {
+        imported = null;
+        file.value = '';
+        fileStatus.textContent = 'Curva manual.';
+      });
+      file.onchange = async () => {
+        const choice = file.files?.[0];
+        if (!choice) return;
+        readingFile = true;
+        file.disabled = true;
+        try {
+          if (choice.size > 32768) throw new Error('El archivo debe tener como máximo 32 KB.');
+          loadCalibration(choice.name, await choice.text());
+        } catch (error) { fileStatus.textContent = error.message; }
+        finally { readingFile = false; file.disabled = false; }
+      };
       const evidence = textInput(prior?.checked?.evidence ?? '', 'Referencia física y fecha');
       const verifiedMetric = select(Object.keys(metrics), prior?.checked?.metric ?? 'LAeq', () => {});
       const lower = numeric('number', prior?.checked?.lower ?? '', () => {}, { min: 50, max: 139, step: .1 });
       const upper = numeric('number', prior?.checked?.upper ?? '', () => {}, { min: 51, max: 140, step: .1 });
-      const saveNote = element('p', 'muted', 'La curva corrige el espectro. El sonómetro usa la ponderación temporal y el offset. El offset se aplica al guardar. Los cambios de curva se aplican al reiniciar la captura.');
+      const saveNote = element('p', 'muted', 'La curva corrige el espectro. El sonómetro usa la ponderación temporal y el offset. El perfil se aplica a la entrada vinculada. Cambiar la curva reinicia solo el historial espectral.');
       const feedback = element('p', 'muted');
       feedback.setAttribute('role', 'status');
       const measureButton = button('Medir referencia durante 1 s', async () => {
@@ -109,7 +163,9 @@ export class LivePanels {
         body.append(element('p', 'muted', 'El navegador no identifica físicamente esta entrada. Aplica este perfil solo si estás usando el mismo micrófono interno.'));
       }
       body.append(field('Nombre', name), field('Referencia acústica (dB SPL)', reference), measureButton,
-        offsetField, field('Curva de corrección', curve), saveNote,
+        offsetField, field('Micrófono', microphone), field('Número de serie', serial), field('Orientación declarada', orientation),
+        field('Cadena de ganancia', chain), field('Formato de valores del archivo', convention),
+        field('Importar CAL, TXT o CSV', file), fileStatus, field('Curva de corrección', curve), saveNote,
         element('p', 'muted', 'Introduce evidencia y rango solo si comparaste físicamente esta misma cadena con una referencia. Si dejas los tres campos vacíos, el SPL será estimado.'),
         field('Evidencia de validación física', evidence), field('Métrica verificada', verifiedMetric), field('Límite validado inferior (dB SPL)', lower),
         field('Límite validado superior (dB SPL)', upper), feedback);
@@ -117,6 +173,7 @@ export class LivePanels {
         ['Cancelar', () => dialogs.calibration()],
         ['Guardar perfil', () => {
           try {
+            if (readingFile) throw new Error('Espera a que termine la lectura del archivo.');
             if (live.profileSource !== source) throw new Error('La entrada cambió. Vuelve a abrir el perfil.');
             if ((offset.input.value.trim() && !offset.valid()) || !lower.checkValidity() || !upper.checkValidity()) {
               throw new RangeError('Comprueba el offset y los límites.');
@@ -127,7 +184,9 @@ export class LivePanels {
               evidence: evidence.value, metric: verifiedMetric.value, lower: lower.valueAsNumber, upper: upper.valueAsNumber,
             } : null;
             const record = { id: prior?.id ?? crypto.randomUUID(), ...inputProfile({ ...source, knownUnprocessed: source.knownUnprocessed ?? Boolean(prior?.checked && sameEvidence) },
-              { name: name.value, offset: offset.input.value.trim() ? offset.value : null, curveText: curve.value, checked }) };
+              { name: name.value, offset: offset.input.value.trim() ? offset.value : null, curveText: curve.value, checked,
+                microphone: microphone.value, serial: serial.value, orientation: orientation.value,
+                chain: chain.value, calibrationFile: imported }) };
             live.saveProfile(record);
             dialogs.calibration();
             dialogs.notify('Perfil local guardado.');

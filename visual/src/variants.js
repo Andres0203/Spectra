@@ -1,5 +1,6 @@
 import { bandMean, frequencyBands } from './catalog.js';
 import { clamp, colorAt } from './gradient.js';
+import { averageLevels } from './spectrum.js';
 import { demoMeterLevel } from './providers.js';
 
 export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance, cache) {
@@ -10,8 +11,24 @@ export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, 
     cache.bandWidth = key;
     cache.bands = frequencyBands(frame.frequencies, Number(key));
   }
-  for (const band of measured ?? cache.bands) {
-    const level = measured ? (analysis.averaging > 1 ? band.averageDbfs : band.dbfs) : bandMean(trace, band.start, band.end);
+  if (cache.measuredWidth !== key || cache.measuredGrid !== frame.frequencies || cache.measuredEpoch !== frame.epoch) {
+    cache.measuredWidth = key;
+    cache.measuredGrid = frame.frequencies;
+    cache.measuredEpoch = frame.epoch;
+    cache.bandAverage = {};
+    cache.bandFrame = null;
+    cache.bandPeaks = null;
+  }
+  if (measured && (cache.bandFrame !== frame || cache.bandSeconds !== analysis.averageSeconds || cache.bandHold !== analysis.peakHold)) {
+    const levels = measured.map(band => band.dbfs);
+    cache.bandLevels = averageLevels(levels, analysis.averageSeconds, frame.timeMs, frame.epoch, cache.bandAverage);
+    cache.bandPeaks = analysis.peakHold ? levels.map((level, i) => Math.max(level, cache.bandPeaks?.[i] ?? -Infinity)) : null;
+    cache.bandFrame = frame;
+    cache.bandSeconds = analysis.averageSeconds;
+    cache.bandHold = analysis.peakHold;
+  }
+  for (const [index, band] of (measured ?? cache.bands).entries()) {
+    const level = measured ? cache.bandLevels[index] : bandMean(trace, band.start, band.end);
     if (!Number.isFinite(level)) continue;
     const left = box.x + logPosition(band.low) * box.w;
     const width = Math.max(1, (logPosition(band.high) - logPosition(band.low)) * box.w - 2);
@@ -21,17 +38,17 @@ export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, 
     ctx.fillRect(left, top, width, bottom - top);
     ctx.globalAlpha = 1;
     ctx.fillRect(left, top, width, Math.min(appearance.line, bottom - top));
-    if (measured && analysis.peakHold && Number.isFinite(band.peakDbfs)) {
-      ctx.fillRect(left, plotY(band.peakDbfs), width, 1);
+    if (measured && Number.isFinite(cache.bandPeaks?.[index])) {
+      ctx.fillRect(left, plotY(cache.bandPeaks[index]), width, 1);
     }
   }
 }
 
-export function drawDensity(ctx, box, frame, appearance, analysis, cache) {
+export function drawDensity(ctx, box, frame, appearance, analysis, cache, lower = -90, upper = 0) {
   const columns = 96, rows = 58;
   const samples = Math.min(frame.history?.length ?? 0, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs));
   if (!samples) return;
-  const signature = JSON.stringify([analysis.seconds, appearance.stops, appearance.direction, appearance.interpolation, appearance.fill]);
+  const signature = JSON.stringify([analysis.seconds, lower, upper, appearance.stops, appearance.direction, appearance.interpolation, appearance.fill]);
   if (cache.densitySignature !== signature || cache.densityHistory !== frame.history) {
     const counts = new Uint16Array(columns * rows);
     const stride = Math.max(1, Math.ceil(samples / 90));
@@ -39,8 +56,8 @@ export function drawDensity(ctx, box, frame, appearance, analysis, cache) {
       const trace = frame.history.at(-offset);
       for (let column = 0; column < columns; column++) {
         const db = trace[Math.round(column / (columns - 1) * (trace.length - 1))];
-        if (!Number.isFinite(db) || db < -90) continue;
-        const row = Math.round(clamp(-db / 90, 0, 1) * (rows - 1));
+        if (!Number.isFinite(db) || db < lower) continue;
+        const row = Math.round(clamp((upper - db) / (upper - lower), 0, 1) * (rows - 1));
         counts[row * columns + column]++;
       }
     }

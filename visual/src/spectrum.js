@@ -22,38 +22,72 @@ function smoothingKernel(frequencies, width) {
 
 export function displaySpectrum(frame, analysis, cache) {
   const raw = frame.spectrum;
-  const { smoothing, averaging } = analysis;
-  if (cache.frequencies !== frame.frequencies || cache.smoothing !== smoothing || cache.averaging !== averaging) {
+  const { smoothing = 'Off' } = analysis;
+  if (cache.frequencies !== frame.frequencies) {
     cache.frequencies = frame.frequencies;
-    cache.smoothing = smoothing;
-    cache.averaging = averaging;
-    cache.kernel = smoothing === 'Off' ? null : smoothingKernel(frame.frequencies, 1 / Number(smoothing.slice(2)));
+    cache.smoothing = null;
     cache.frame = null;
+    cache.average = {};
   }
-  if (cache.frame === frame) return cache.levels;
-  const previous = cache.frame;
-  const previousPower = cache.power;
-  const rawPower = raw.map(value => Number.isFinite(value) ? 10 ** (value / 10) : NaN);
-  const powers = cache.kernel ? cache.kernel.map(({ left, weights }, index) => {
-    if (!Number.isFinite(raw[index])) return NaN;
+  const changedSmoothing = cache.smoothing !== smoothing;
+  if (changedSmoothing) {
+    cache.smoothing = smoothing;
+    cache.kernel = smoothing === 'Off' ? null : smoothingKernel(frame.frequencies, 1 / Number(smoothing.slice(2)));
+  }
+  const seconds = analysis.averageSeconds ?? (analysis.averaging > 1 ? analysis.averaging / 12 : 0);
+  if (cache.frame !== frame || cache.seconds !== seconds) {
+    cache.temporal = averageLevels(raw, seconds, frame.timeMs, frame.epoch, cache.average ??= {});
+  } else if (!changedSmoothing) return cache.levels;
+  const temporal = cache.temporal;
+  const power = cache.kernel ? temporal.map(value => Number.isFinite(value) ? 10 ** (value / 10) : NaN) : null;
+  cache.levels = cache.kernel ? cache.kernel.map(({ left, weights }, index) => {
+    if (!Number.isFinite(temporal[index])) return NaN;
     let weighted = 0, total = 0;
     weights.forEach((weight, i) => {
-      const power = rawPower[left + i];
-      if (!Number.isFinite(power)) return;
-      weighted += weight * power;
+      const value = power[left + i];
+      if (!Number.isFinite(value)) return;
+      weighted += weight * value;
       total += weight;
     });
-    return total ? weighted / total : NaN;
-  }) : rawPower;
-  const delta = frame.timeMs - previous?.timeMs;
-  // A 12 Hz reference keeps saved averaging values meaningful across providers.
-  const alpha = previous && averaging > 1 && delta > 0 ? -Math.expm1(-delta / (averaging * 1000 / 12)) : 1;
-  cache.power = powers.map((power, i) => Number.isFinite(previousPower?.[i]) && alpha < 1
-    ? previousPower[i] + alpha * (power - previousPower[i]) : power);
+    return total ? 10 * Math.log10(Math.max(Number.MIN_VALUE, weighted / total)) : NaN;
+  }) : temporal;
   cache.frame = frame;
-  cache.levels = smoothing === 'Off' && averaging === 1 ? raw
-    : cache.power.map(power => Number.isFinite(power) ? 10 * Math.log10(Math.max(power, Number.MIN_VALUE)) : NaN);
+  cache.seconds = seconds;
   return cache.levels;
+}
+
+
+export function averageLevels(levels, seconds, time, epoch, cache) {
+  const delta = time - cache.time;
+  const previous = cache.seconds === seconds && cache.epoch === epoch && delta > 0 ? cache.power : null;
+  const alpha = previous && seconds > 0 ? -Math.expm1(-delta / (seconds * 1000)) : 1;
+  cache.time = time;
+  cache.seconds = seconds;
+  cache.epoch = epoch;
+  if (!seconds) { cache.power = null; return levels; }
+  cache.power = Float64Array.from(levels, (level, index) => {
+    if (level === -Infinity) return Number.isFinite(previous?.[index]) ? previous[index] * (1 - alpha) : 0;
+    if (!Number.isFinite(level)) return NaN;
+    const power = 10 ** (level / 10);
+    return Number.isFinite(previous?.[index]) ? previous[index] + alpha * (power - previous[index]) : power;
+  });
+  return Float64Array.from(cache.power, power => 10 * Math.log10(power));
+}
+
+export function averagedHistory(rows, frame, seconds, cache) {
+  if (!seconds || !rows?.length) return rows;
+  const index = frame.historyIndex ?? Math.round(frame.historyEndMs / frame.historyStepMs);
+  if (cache.rows === rows && cache.seconds === seconds && cache.epoch === frame.epoch) return cache.result;
+  const advance = index - cache.index;
+  const append = cache.seconds === seconds && cache.epoch === frame.epoch && advance > 0 && advance < rows.length &&
+    rows.at(-1 - advance) === cache.rows?.at(-1);
+  if (!append) cache.levels = {};
+  const start = append ? rows.length - advance : 0;
+  const added = rows.slice(start).map((row, offset) => Float32Array.from(averageLevels(row, seconds,
+    (index - rows.length + 1 + start + offset) * frame.historyStepMs, frame.epoch, cache.levels)));
+  cache.result = append ? [...cache.result, ...added].slice(-rows.length) : added;
+  Object.assign(cache, { rows, seconds, index, epoch: frame.epoch });
+  return cache.result;
 }
 
 // Hermite segments with limited tangents. Control points stay within the

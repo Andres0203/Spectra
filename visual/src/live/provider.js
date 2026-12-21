@@ -1,8 +1,9 @@
+import { fftSizes } from './analysis.js';
 import { Capture, devices } from '../capture/capture.js';
 import { matchesProfile } from '../dsp/spectra-calibration.mjs';
 import { noSignal } from '../providers.js';
 import { SpectralArchive } from './dataset.js';
-import { calibrationFor, readInputs, saveInputs, sourceIdentity } from './profiles.js';
+import { calibrationFor, matchingProfile, readInputs, saveInputs, sourceIdentity } from './profiles.js';
 
 // The worklet feeds the worker directly. The UI receives bounded display frames and diagnostics.
 export class LiveProvider {
@@ -39,13 +40,61 @@ export class LiveProvider {
     this.rejectPending(reason);
   }
 
+  get fftSize() { return this.run?.fftSize ?? this.inputs.fftSize ?? 8192; }
+
+  setResolution(fftSize) {
+    if (!fftSizes.includes(fftSize)) throw new RangeError('Resolución FFT inválida.');
+    const inputs = { ...this.inputs, fftSize };
+    saveInputs(this.storage, inputs);
+    this.inputs = inputs;
+    if (this.run?.source && this.run.phase !== 'stopping') this.run.worker.postMessage({ type: 'resolution', fftSize });
+    this.changed();
+  }
+
   get active() { return Boolean(this.run); }
 
-  get profile() { return this.inputs.profiles.find(profile => profile.id === this.inputs.selected); }
+  get profile() { return this.run?.profile ?? this.inputs.profiles.find(profile => profile.id === this.inputs.selected); }
+
+  get pendingInputProfile() {
+    const source = this.run?.source;
+    const selected = this.inputs.profiles.find(profile => profile.id === this.inputs.selected);
+    return source && !source.identified && !this.run.profile && selected && matchesProfile(selected, source) ? selected : null;
+  }
+
+  confirmInputProfile() {
+    const profile = this.pendingInputProfile;
+    if (!profile) return false;
+    this.applyProfile(profile);
+    return true;
+  }
+
+  applyProfile(profile) {
+    const run = this.run;
+    if (!run?.source || !matchesProfile(profile, run.source)) return;
+    const sameCurve = JSON.stringify(run.profile?.curve ?? []) === JSON.stringify(profile.curve);
+    run.profile = profile;
+    run.calibration = calibrationFor(profile, run.source);
+    if (!sameCurve) {
+      run.worker.postMessage({ type: 'profile', profile: { ...profile, offset: null } });
+    }
+    if (this.frame.status === 'real') this.frame = { ...this.frame, calibration: run.calibration };
+    this.changed();
+  }
 
   get diagnostics() { return this.run?.diagnostics ?? this.previousDiagnostics; }
 
-  async listDevices() { return (await devices(navigator.mediaDevices)).value ?? []; }
+  async listDevices({ permission = false } = {}) {
+    const media = navigator.mediaDevices;
+    let stream;
+    try {
+      if (permission && !this.active) stream = await media.getUserMedia({ audio: true, video: false });
+      const list = (await devices(media)).value ?? [];
+      if (list.some(item => item.label)) this.reportedDevices = list;
+      return list.some(item => item.label) ? list : this.reportedDevices ?? list;
+    } finally {
+      for (const track of stream?.getTracks() ?? []) track.stop();
+    }
+  }
 
   updateInputs(values) {
     if (this.active) throw new Error('Detén la captura para modificar la entrada.');
@@ -63,12 +112,7 @@ export class LiveProvider {
     const inputs = { ...this.inputs, profiles: [...profiles, profile], selected: profile.id };
     saveInputs(this.storage, inputs);
     this.inputs = inputs;
-    const run = this.run;
-    if (run?.source) {
-      run.calibration = calibrationFor(profile, run.source);
-      if (this.frame.status === 'real') this.frame = { ...this.frame, calibration: run.calibration };
-      this.changed();
-    }
+    this.applyProfile(profile);
   }
 
   spectralReference() {
@@ -92,10 +136,12 @@ export class LiveProvider {
     worker.onmessageerror = worker.onerror;
     run.capture = new Capture({ hooks: {
       ready: config => {
+        if (config.devicesAfter.value?.some(item => item.label)) this.reportedDevices = config.devicesAfter.value;
         this.lastSource = run.source = sourceIdentity(config, this.inputs.gain, this.inputs.deviceId);
-        const profile = this.profile && matchesProfile(this.profile, run.source) ? this.profile : null;
+        const profile = matchingProfile(this.inputs, run.source);
+        run.profile = profile;
         run.calibration = calibrationFor(profile, run.source);
-        worker.postMessage({ type: 'init', options: { fs: config.contextHz, sessionId, source: run.source, profile: profile && { ...profile, offset: null } },
+        worker.postMessage({ type: 'init', options: { fs: config.contextHz, fftSize: this.inputs.fftSize ?? 8192, sessionId, source: run.source, profile: profile && { ...profile, offset: null } },
           port: port2 }, [port2]);
       },
       report: (_id, data, _received, transport) => {
@@ -104,6 +150,9 @@ export class LiveProvider {
       },
       event: (_id, name, detail) => {
         if (name === 'start-error') run.error = detail.message;
+        if (name === 'device-change' && run.source && !run.source.identified) {
+          void run.capture.stop('configuration-change');
+        }
       },
       end: (_id, result) => {
         if (this.run !== run) return;
@@ -169,8 +218,22 @@ export class LiveProvider {
     if (run.phase === 'stopping') return;
     switch (data.type) {
       case 'ready':
+        if (run.fftSize && (run.fftSize !== data.fftSize || data.profileChanged)) {
+          // A different frequency grid invalidates histories and differential references.
+          this.epoch++;
+          this.history = [];
+          this.spectrumHistory = [];
+          this.feedbackHistory = [];
+          this.meterHistory = [];
+          this.historySlot = null;
+          run.spectralReference = null;
+          this.frame = noSignal.sample();
+          this.rejectPending('Cambió la configuración espectral.');
+        }
+        run.fftSize = data.fftSize;
+        run.sampleRate = data.sampleRate;
         run.frequencies = Array.from(data.frequencies);
-        run.historyStep = data.step * 2;
+        run.historyStep = data.step * Math.max(1, Math.round(85 / data.step));
         run.blank = new Float32Array(run.frequencies.length).fill(NaN);
         break;
       case 'frame': {
@@ -196,7 +259,7 @@ export class LiveProvider {
           historyEndMs: this.historyEnd, historyIndex: this.historySlot, history: this.history, historyStepMs: run.historyStep,
           spectrumHistory: this.spectrumHistory, feedbackHistory: this.feedbackHistory, meterHistory: this.meterHistory,
           spectralReference: run.spectralReference,
-          frequencies: run.frequencies, calibration: run.calibration,
+          fftSize: run.fftSize, fftHz: run.sampleRate / run.fftSize, frequencies: run.frequencies, calibration: run.calibration,
         };
         break;
       }

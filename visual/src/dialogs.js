@@ -135,12 +135,12 @@ export class Dialogs {
     });
   }
 
-  module(id, tab = 'Appearance') {
+  module(id, tab = 'Analysis') {
     const module = this.workspace.find(id);
     if (!module) return;
     this.show(module.name, body => {
       const tabs = element('div', 'tabs');
-      for (const key of ['Appearance', 'Analysis', 'Module']) {
+      for (const key of ['Analysis', 'Appearance', 'Module']) {
         const item = button(key, () => this.module(id, key));
         item.setAttribute('aria-pressed', String(tab === key));
         tabs.append(item);
@@ -185,7 +185,7 @@ export class Dialogs {
     body.append(field('Cuadrícula', checkbox(appearance.grid, grid => update({ grid }))));
     this.actions(body, [['Editar colores', () => this.gradient(module)],
       ['Restaurar apariencia', () => {
-        update(defaultAppearance(module.floating)); this.module(module.id);
+        update(defaultAppearance(module.floating)); this.module(module.id, 'Appearance');
       }]]);
   }
 
@@ -230,8 +230,8 @@ export class Dialogs {
           Object.assign(draft, { stops: defaults.stops, direction: defaults.direction, interpolation: defaults.interpolation });
           draw();
         }],
-        ['Cancelar', () => this.module(module.id)],
-        ['Aplicar', () => { this.update(module, 'appearance', { ...draft, palette: 'Custom' }); this.module(module.id); }, false, 'primary'],
+        ['Cancelar', () => this.module(module.id, 'Appearance')],
+        ['Aplicar', () => { this.update(module, 'appearance', { ...draft, palette: 'Custom' }); this.module(module.id, 'Appearance'); }, false, 'primary'],
       ]);
     });
     draw();
@@ -240,6 +240,19 @@ export class Dialogs {
   analysis(body, module) {
     const { analysis } = module.config;
     const update = diff => this.update(module, 'analysis', diff);
+    if ('averageSeconds' in analysis && analysis.mode !== 'feedback') {
+      body.append(field('Average (segundos; 0 = Off)', numeric('number', analysis.averageSeconds,
+        averageSeconds => update({ averageSeconds }), { min: 0, max: 10, step: .01 })));
+    }
+    if ('minimum' in analysis) {
+      const scale = (label, key, min, max) => field(label,
+        numeric('number', analysis[key], value => { update({ [key]: value }); this.module(module.id, 'Analysis'); },
+          { min, max, step: 1 }));
+      body.append(scale('Escala mínima (dB)', 'minimum', -150, analysis.maximum - 1),
+        scale('Escala máxima (dB)', 'maximum', analysis.minimum + 1, 30),
+        scale('Sensibilidad visual (dB)', 'visualSensitivity', -30, 60),
+        element('p', 'muted', 'Desplaza la escala visible sin cambiar la entrada ni la calibración.'));
+    }
     if (modes[module.type]) body.append(field('Visualización', select(modes[module.type], analysis.mode, mode => {
       update({ mode }); this.module(module.id, 'Analysis');
     })));
@@ -255,15 +268,16 @@ export class Dialogs {
     }
     if (module.type === 'rta') {
       body.append(field('Marcadores de posible feedback', checkbox(analysis.feedback, feedback => update({ feedback }))),
-        field('FFT de captura compartida', element('strong', '', '8192 muestras')),
-        field('Preferencia de resolución (reserva)', select(['2048', '4096', '8192', '16384'], analysis.resolution,
-          resolution => update({ resolution }))),
+        field('Resolución FFT compartida (muestras)', select(['2048', '4096', '8192', '16384'], String(this.live.inputs.fftSize ?? 8192),
+          resolution => {
+            try { this.live.setResolution(Number(resolution)); }
+            catch (error) { this.notify(error.message); }
+          })),
         field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))),
         field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
           interpolation => update({ interpolation }))),
-        field('Promediado temporal (frames)', numeric('number', analysis.averaging, averaging => update({ averaging }), { min: 1, max: 32 })),
         field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
-        element('p', 'muted', 'Promedio de 1 frame: desactivado. El detector usa la FFT original antes del suavizado visual.'));
+        element('p', 'muted', 'La FFT se comparte con los demás módulos. El detector usa el espectro antes de los ajustes visuales.'));
       if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
     if (module.type === 'target') {
@@ -274,7 +288,9 @@ export class Dialogs {
       body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
         tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })),
         field('Curva objetivo (Hz y dB)', curve),
-        element('p', 'muted', 'Una frecuencia y un nivel por línea. Cada curva se compara respecto a su máximo dentro de las frecuencias cubiertas.'),
+        field('Umbral mínimo de señal (dBFS)', numeric('number', analysis.signalFloor,
+          signalFloor => update({ signalFloor }), { min: -100, max: -25, step: 1 })),
+        element('p', 'muted', 'Una frecuencia y un nivel por línea. La comparación usa una referencia estable en la parte activa del espectro.'),
         status);
       this.actions(body, [['Guardar curva objetivo', () => {
         try {
@@ -287,11 +303,13 @@ export class Dialogs {
     if (module.type === 'spectrogram') {
       const limit = (label, key, min, max) => field(label,
         numeric('number', analysis[key], value => {
-          update({ [key]: value }); this.module(module.id, 'Analysis');
+          const next = key === 'floor' && analysis.threshold === analysis.floor ? { floor: value, threshold: value } : { [key]: value };
+          update(next); this.module(module.id, 'Analysis');
         }, { min, max, step: 1 }));
-      body.append(limit('Piso (dB)', 'floor', -130, -10),
-        limit('Techo (dB)', 'ceiling', analysis.floor + 1, 0),
-        limit('Umbral de color (dB)', 'threshold', analysis.floor, analysis.ceiling),
+      if (!['difference', 'feedback'].includes(analysis.mode)) body.append(limit('Piso (dBFS/Hz)', 'floor', -120, analysis.ceiling - 1),
+        limit('Techo (dBFS/Hz)', 'ceiling', analysis.floor + 1, 0),
+        limit('Umbral de color (dBFS/Hz)', 'threshold', analysis.floor, analysis.ceiling));
+      body.append(
         field('Interpolación visual', select([['smooth', 'Suave'], ['nearest', 'Por banda']], analysis.interpolation,
           interpolation => update({ interpolation }))));
     }
@@ -396,6 +414,10 @@ export class Dialogs {
     const stored = this.workspace.data.calibrationDraft;
     this.show('Calibración SPL', body => {
       const status = this.live.sample().calibration?.status;
+      const pending = this.live.pendingInputProfile;
+      if (pending) this.actions(body, [['Confirmar ' + pending.name + ' para esta captura', () => {
+        if (this.live.confirmInputProfile()) this.calibration();
+      }]]);
       const offset = this.live.profile?.offset;
       body.append(element('p', '', status === 'valid' ? 'Perfil con verificación física registrada' :
         status === 'estimated' ? 'SPL estimado' : 'Sin calibración SPL'),

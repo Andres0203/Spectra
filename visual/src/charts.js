@@ -2,7 +2,7 @@ import { diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } fro
 import { clamp, canvasGradient } from './gradient.js';
 import { graphReference, levelHistory, targetTraces } from './graph-data.js';
 import { frameLabels } from './providers.js';
-import { displaySpectrum, traceSpectrum } from './spectrum.js';
+import { averagedHistory, displaySpectrum, traceSpectrum } from './spectrum.js';
 import { drawSpectrogram } from './spectrogram.js';
 
 const ticks = [20, 40, 80, 125, 250, 500, 1000, 2000, 4000, 8000, 16000, 20000];
@@ -120,27 +120,32 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   const balance = diagnostic && analysis.mode === 'balance';
   const stability = diagnostic && analysis.mode === 'stability';
   const relative = spl && frame.status === 'real' && !Number.isFinite(frame.calibration?.offset);
-  const lower = spl ? (demo ? -35 : relative ? -90 : analysis.lower) : stability ? 0 : target || diagnostic ? -12 : -90;
-  const upper = spl ? (demo ? -10 : relative ? 0 : analysis.upper) : stability ? 8 : target || diagnostic ? 12 : 0;
+  const baseLower = spl ? (demo ? -35 : relative ? -90 : analysis.lower) : stability ? 0 : target || diagnostic ? -12 : -90;
+  const baseUpper = spl ? (demo ? -10 : relative ? 0 : analysis.upper) : stability ? 8 : target || diagnostic ? 12 : 0;
+  const sensitivity = analysis.visualSensitivity ?? 0;
+  const lower = (analysis.minimum ?? baseLower) - sensitivity;
+  const upper = (analysis.maximum ?? baseUpper) - sensitivity;
   const plotY = value => y + (upper - clamp(value, lower, upper)) / (upper - lower) * h;
   const spectrumY = value => y + (upper - Math.min(value, upper)) / (upper - lower) * h;
   const plotX = i => x + logPosition(frame.frequencies[i]) * w;
   const requiresReference = graphReference(module, frame);
   const drawable = (demo || frame.status === 'real') && !requiresReference;
-  const spectrumHistory = frame.spectrumHistory ?? frame.history;
+  const histories = frame.spectrumHistory ?? frame.history;
+  const spectrumHistory = persistence || waterfall
+    ? averagedHistory(histories, frame, analysis.averageSeconds, cache.historyAverage ??= {}) : histories;
   ctx.fillStyle = theme.plot;
   ctx.fillRect(x, y, w, h);
 
   if (drawable && spectrogram) drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now, theme);
   if (drawable && persistence && analysis.mode === 'density' && spectrumHistory?.length) {
-    drawDensity(ctx, box, { ...frame, history: spectrumHistory }, appearance, analysis, cache);
+    drawDensity(ctx, box, { ...frame, history: spectrumHistory }, appearance, analysis, cache, lower, upper);
   }
 
   if (!radial && !balance) {
     const values = horizontal ? [20, 63, 250, 1000, 4000, 16000] :
       spectrogram ? [0, .25, .5, .75, 1] : stability ? [0, 2, 4, 6, 8] :
-        target || diagnostic ? [-12, -6, 0, 6, 12] :
-          spl ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
+        diagnostic ? [-12, -6, 0, 6, 12] :
+          spl || analysis.minimum !== undefined ? Array.from({ length: 6 }, (_, i) => Math.round(lower + (upper - lower) * i / 5)) :
             [-90, -75, -60, -45, -30, -15, 0];
     const axis = horizontal ? value => y + (1 - logPosition(value)) * h :
       spectrogram ? value => y + value * h : plotY;
@@ -188,7 +193,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       ctx.stroke();
     }
   } else if (target) {
-    const traces = targetTraces(frame, analysis.targetCurve, cache);
+    const traces = targetTraces(frame, analysis.targetCurve, cache, analysis);
     const deviation = analysis.mode === 'deviation';
     const reference = deviation ? traces.reference.map(value => Number.isFinite(value) ? 0 : NaN) : traces.reference;
     const response = deviation ? traces.response.map((value, i) => value - traces.reference[i]) : traces.response;
@@ -263,7 +268,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
         cache.peak = null;
       }
       cache.peakTime = frame.timeMs;
-      cache.peak = Array.from(trace, (value, index) => Number.isFinite(cache.peak?.[index]) ?
+      cache.peak = Array.from(frame.spectrum, (value, index) => Number.isFinite(cache.peak?.[index]) ?
         Math.max(value, cache.peak[index]) : value);
       ctx.globalAlpha = .5;
       polyline(ctx, cache.peak, plotX, spectrumY);

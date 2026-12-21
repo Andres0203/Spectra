@@ -97,9 +97,11 @@ test('single-channel references are explicit and live traces use measured data',
   live.spectralReference = new Float32Array([-42, -23, -12, -30]);
   assert.equal(graphReference(target, live), '');
   assert.equal(graphReference(spectrogram, live), '');
-  const trace = targetTraces(live, target.config.analysis.targetCurve, {});
+  const cache = {};
+  const trace = targetTraces(live, target.config.analysis.targetCurve, cache);
   assert.deepEqual(trace.reference, [NaN, -3, 0, -5]);
-  assert.deepEqual(trace.response, [NaN, 0, -9, -18]);
+  assert.ok(trace.response.every(Number.isNaN));
+  assert.equal(cache.insufficient, true);
 });
 
 test('manual offset applies to each weighted raw metric and to retained history', () => {

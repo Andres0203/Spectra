@@ -3,15 +3,29 @@ import { SpectraEngine } from '../dsp/spectra-engine.mjs';
 import { estimateOffset } from '../dsp/spectra-calibration.mjs';
 
 export const integrationWindows = [1, 10, 30, 60, 300, 900];
-const fftSize = 8192;
+export const fftSizes = [2048, 4096, 8192, 16384];
 const floorMagnitude = 1e-6;
 
 export class LiveAnalysis {
-  constructor({ fs, source, profile, sessionId }) {
+  constructor({ fs, source, profile, sessionId, fftSize = 8192 }) {
     Object.assign(this, { fs, source, profile, sessionId });
+    this.configure(fftSize);
+  }
+
+  configure(fftSize, profile = this.profile) {
+    if (!fftSizes.includes(fftSize)) throw new RangeError('Resolución FFT inválida.');
+    if (this.engine?.n === fftSize && this.profile === profile) return false;
+    this.profile = profile;
+    const { fs, source, sessionId } = this;
+    const meters = this.engine?.meters;
+    const fftHop = Math.min(fftSize, Math.max(2048, fftSize / 4));
     this.engine = new SpectraEngine({
-      fs, n: fftSize, windows: integrationWindows, source, profile, sessionId, historySeconds: .3, rows: 512, removeDC: true,
+      fs, n: fftSize, hop: fftHop, windows: integrationWindows, source, profile, sessionId,
+      historySeconds: .3, rows: 512, removeDC: true,
     });
+    if (meters) this.engine.meters = meters; // The time-domain integration never depends on FFT size.
+    this.cancelReference();
+    this.segment = (this.segment ?? -1) + 1;
     // Observe the input of the original RTA stage without running a second FFT.
     const rta = this.engine.rta;
     const otherBands = [6, 12].map(fraction => new RTA({
@@ -33,11 +47,13 @@ export class LiveAnalysis {
         return third;
       },
     };
-    this.expected = null;
+    this.expected ??= null;
+    return true;
   }
 
   invalidate() {
     this.engine.reset();
+    this.segment++;
     this.expected = null;
     this.cancelReference();
   }
@@ -93,6 +109,8 @@ export class LiveAnalysis {
     dataset.label(id, label);
     const example = dataset.examples.find(item => item.id === id);
     dataset.remove(id);
-    return example;
+    return { ...example, analysis: { input: 'capture', channel: 1, sampleRate: this.fs, fftSize: this.engine.n,
+      hop: this.engine.hop, window: 'periodic-hann', dcRemoved: true, spectrum: 'uncompensated',
+      segment: this.segment ?? 0, source: this.source?.identified ? 'identified-input' : 'unidentified-system-input' } };
   }
 }

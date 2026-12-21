@@ -53,7 +53,8 @@ export class Views {
     if (this.timer !== null || document.hidden) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.paint();
+      try { this.paint(); }
+      finally { if (this.provider !== noSignal) this.schedule(); }
     }, this.provider !== noSignal ? 33 : 0);
   }
 
@@ -97,6 +98,49 @@ export class Views {
       view.canvas.setAttribute('role', 'img');
       view.canvas.setAttribute('aria-label', registry[module.type].title);
       graph.append(view.canvas, view.note);
+      if (module.type === 'spectrogram') {
+        const limits = element('div', 'spectrogram-limits');
+        view.limits = { node: limits };
+        for (const [key, label] of [['floor', 'Intensidad mínima'], ['ceiling', 'Intensidad máxima']]) {
+          const range = element('input');
+          Object.assign(range, { type: 'range', min: -120, max: 0, step: 1 });
+          range.setAttribute('aria-label', label);
+          range.addEventListener('input', () => {
+            const current = this.workspace.find(module.id);
+            const next = { ...current.config.analysis };
+            const value = Number(range.value);
+            if (key === 'floor') {
+              const floor = Math.min(next.ceiling - 1, value);
+              if (next.threshold === next.floor) next.threshold = floor;
+              next.floor = floor;
+            } else next.ceiling = Math.max(next.floor + 1, value);
+            this.workspace.configure(module.id, { ...current.config, analysis: next });
+            this.syncSpectrogramLimits(view, this.workspace.find(module.id).config.analysis);
+            view.dirty = true;
+            this.schedule();
+          });
+          const dragTo = event => {
+            const { top, height } = range.getBoundingClientRect();
+            range.value = String(Math.round(-120 * clamp((event.clientY - top) / height, 0, 1)));
+            range.dispatchEvent(new Event('input'));
+          };
+          range.addEventListener('pointerdown', event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.preventDefault();
+            range.focus({ preventScroll: true });
+            range.setPointerCapture(event.pointerId);
+            dragTo(event);
+          });
+          range.addEventListener('pointermove', event => {
+            if (range.hasPointerCapture(event.pointerId)) dragTo(event);
+          });
+          range.addEventListener('lostpointercapture', () => this.persist());
+          range.addEventListener('change', () => this.persist());
+          view.limits[key] = range;
+          limits.append(range);
+        }
+        graph.append(limits);
+      }
       const foot = element('div', 'graph-foot');
       view.cursor = element('span');
       view.unit = element('span');
@@ -165,6 +209,7 @@ export class Views {
       view.identity.textContent = view.title.textContent;
       view.grip.setAttribute('aria-label', 'Mover ' + module.name);
       if (view.unit) view.unit.textContent = this.unit(module);
+      this.syncSpectrogramLimits(view, module.config.analysis);
       view.menu.setAttribute('aria-label', 'Menú de ' + module.name);
       view.menu.setAttribute('aria-haspopup', 'dialog');
       const { analysis } = module.config;
@@ -172,7 +217,7 @@ export class Views {
         meter: analysis.metric,
         rta: (analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
           (analysis.feedback ? ' · Feedback' : ''),
-        spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS',
+        spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS/Hz',
       };
       view.sub.textContent = detail[module.type] ?? '';
       view.state.textContent = this.frozen.has(module.id) ? 'Freeze' : '';
@@ -245,6 +290,16 @@ export class Views {
     for (const key of ['left', 'top', 'width', 'height']) card.style[key] = box[key] === null ? '' : box[key] + 'px';
   }
 
+  syncSpectrogramLimits(view, analysis) {
+    if (!view.limits) return;
+    view.limits.node.hidden = ['difference', 'feedback'].includes(analysis.mode);
+    for (const key of ['floor', 'ceiling']) {
+      const slider = view.limits[key];
+      slider.value = String(analysis[key]);
+      slider.setAttribute('aria-valuetext', analysis[key] + ' dBFS/Hz');
+    }
+  }
+
   paint() {
     if (document.hidden) return;
     const now = performance.now();
@@ -276,8 +331,9 @@ export class Views {
       if (!view.dirty && (displayed === view.frame || unchangedHistory) && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
-      if (module.type === 'spectrogram') {
-        view.unit.textContent = this.unit(module, displayed);
+      if (module.type === 'spectrogram' || module.type === 'rta') {
+        const unit = this.unit(module, displayed);
+        if (view.unit.textContent !== unit) view.unit.textContent = unit;
       }
       if (view.meter) this.paintMeter(view.meter, module, displayed);
       else if (module.type === 'history') {
@@ -289,7 +345,9 @@ export class Views {
       }
       if (!view.meter) {
         drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
-        const reference = graphReference(module, displayed);
+        const reference = graphReference(module, displayed) ||
+          (module.type === 'target' && displayed.status === 'real' && view.cache.insufficient
+            ? 'Señal insuficiente para comparar · usa señal de prueba' : '');
         view.note.classList.toggle('reference-needed', Boolean(reference));
         if (reference) view.canvas.setAttribute('aria-description', reference);
         else view.canvas.removeAttribute('aria-description');
@@ -298,7 +356,6 @@ export class Views {
             ? 'Posible feedback' : '');
       }
     }
-    if (this.provider !== noSignal) this.schedule();
   }
 
   unit(module, frame) {
@@ -310,6 +367,8 @@ export class Views {
         mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
       return axes + (frame?.status === 'real' ? ' · dBFS/Hz' : '');
     }
+    if (module.type === 'rta' && frame?.fftSize) return 'Hz · dBFS · FFT ' + frame.fftSize +
+      ' (' + frame.fftHz.toFixed(1) + ' Hz/bin)';
     if (module.type === 'diagnostics') return { stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos', drift: 'Hz · Δ dB respecto al inicio' }[mode];
     if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel';
     return ({ rta: 'Hz · dBFS', target: 'Hz · dB relativos', persistence: 'Hz · dBFS', waterfall: 'Hz · dBFS',

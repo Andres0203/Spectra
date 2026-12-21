@@ -31,6 +31,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             autoGainControl: false, echoCancellation: false, noiseSuppression: false };
           media.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'fixture-stereo', label: 'Stereo fixture' }];
           media.getUserMedia = async () => {
+            window.captureRequests = (window.captureRequests ?? 0) + 1;
             if (window.denyCapture) throw new DOMException('Fixture denied', 'NotAllowedError');
             const context = new AudioContext({ sampleRate: 48000 });
             window.fixture = context;
@@ -125,6 +126,11 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         offset.fill('+125,9')
         page.get_by_role('button', name='Subir 0,1 dB').click()
         expect(offset).to_have_value('+126.0')
+        page.get_by_label('Importar CAL, TXT o CSV').set_input_files({
+            'name': 'fixture.cal', 'mimeType': 'text/plain', 'buffer': b'* fixture\n20 -2\n1000 1\n20000 0'
+        })
+        expect(page.get_by_text('Archivo asociado: fixture.cal · 3 frecuencias')).to_be_visible()
+        page.get_by_label('Orientación declarada').fill('Trasero')
         page.get_by_role('button', name='Guardar perfil', exact=True).click()
         expect(page.get_by_text('Offset guardado: +126.0 dB')).to_be_visible()
         close()
@@ -137,13 +143,34 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         page.reload()
         begin()
         for meter in meters.all():
-            expect(meter).to_contain_text('dB SPL estimado')
+            expect(meter).to_contain_text('dBFS')
         settings('Calibración SPL')
         expect(page.get_by_text('Offset guardado: +126.0 dB')).to_be_visible()
+        page.get_by_role('button', name='Confirmar Micrófono interno para esta captura').click()
+        page.get_by_role('button', name='Perfil y offset', exact=True).click()
+        expect(page.get_by_text('Archivo asociado: fixture.cal')).to_be_visible()
+        expect(page.get_by_label('Orientación declarada')).to_have_value('Trasero')
         close()
+        for meter in meters.all():
+            expect(meter).to_contain_text('dB SPL estimado')
         def analysis(module_name):
             page.get_by_role('button', name='Menú de ' + module_name, exact=True).click()
             page.get_by_role('button', name='Analysis', exact=True).click()
+
+        rta = page.locator('[data-type=rta]').first
+        for size in [2048, 4096, 16384, 8192]:
+            analysis('RTA')
+            page.get_by_label('Resolución FFT compartida').select_option(str(size))
+            close()
+            expect(rta.locator('.graph-foot')).to_contain_text('FFT ' + str(size))
+            expect(page.locator('.meter-value').first).to_contain_text('dB SPL estimado')
+        assert page.evaluate('window.captureRequests') == 1
+        analysis('RTA')
+        page.get_by_label('Average (segundos; 0 = Off)').fill('0')
+        page.get_by_label('Sensibilidad visual (dB)').fill('30')
+        page.get_by_label('Sensibilidad visual (dB)').press('Tab')
+        close()
+        assert abs(float(meters.first.text_content().split()[0]) - raw[0] - 126) < .8
 
         target = page.locator('[data-type=target]')
         expect(target.locator('.graph-note')).to_contain_text('Requiere una curva objetivo')
@@ -154,7 +181,20 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         expect(target.locator('canvas')).not_to_have_attribute('aria-description', 'Requiere una curva objetivo (Hz y dB) · Analysis')
 
         spectrogram = page.locator('[data-type=spectrogram]')
+        slider = spectrogram.get_by_role('slider', name='Intensidad mínima')
+        slider.focus()
+        slider.press('ArrowUp')
+        expect(slider).to_have_attribute('aria-valuetext', '-111 dBFS/Hz')
+        slider_box = slider.bounding_box()
+        x = slider_box['x'] + slider_box['width'] / 2
+        page.mouse.move(x, slider_box['y'] + slider_box['height'] * .92)
+        page.mouse.down()
+        page.mouse.move(x, slider_box['y'] + slider_box['height'] * .84, steps=4)
+        page.mouse.up()
+        floor = slider.input_value()
+        assert -103 <= int(floor) <= -98, floor
         analysis('Spectrogram 2D')
+        expect(page.get_by_label('Piso (dBFS/Hz)')).to_have_value(floor)
         page.get_by_label('Visualización').select_option('difference')
         close()
         expect(spectrogram.locator('.graph-note')).to_contain_text('espectro de referencia del canal 1')
@@ -175,6 +215,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         record = json.loads(download.value.path().read_text())['examples'][0]
         assert record['label'] == 'non-feedback' and len(record['db']) == record['frames'] * record['bins']
         assert not {'pcm', 'audio', 'deviceId'}.intersection(record)
+        assert record['analysis']['fftSize'] == 8192 and record['analysis']['channel'] == 1
+        assert record['analysis']['source'] == 'unidentified-system-input'
         close()
         stop()
         page.evaluate('window.denyCapture = true')
@@ -184,4 +226,4 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         assert not errors, errors
         assert not external, external
         browser.close()
-        print('chromium: channel 1, feedback, all meters shifted by +126 dB without restarting, stored offset, archive after reload, capture release and denied permission passed')
+        print('chromium: channel 1, feedback, FFT changes, sensitivity, live color gestures, CAL import, +126 dB, stored archive, release and denied permission passed')

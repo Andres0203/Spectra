@@ -13,12 +13,12 @@ export const metrics = {
 };
 
 export const registry = {
-  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', peakHold: false } },
-  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '' } },
-  spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -75, ceiling: -15, threshold: -72, interpolation: 'smooth' } },
-  persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12' } },
+  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false } },
+  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '', averageSeconds: 1, signalFloor: -78 } },
+  spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -112, ceiling: -42, threshold: -112, averageSeconds: 0, interpolation: 'smooth' } },
+  persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', averageSeconds: 0 } },
   diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12' } },
-  waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas' } },
+  waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas', averageSeconds: 0 } },
   meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110 } },
   history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
 };
@@ -61,7 +61,18 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.resolution = pick(input.resolution, ['2048', '4096', '8192', '16384'], defaults.resolution);
     analysis.averaging = Math.round(number(input.averaging, defaults.averaging, 1, 32));
   }
+  if ('averageSeconds' in defaults) {
+    const legacy = type === 'rta' && Number.isFinite(input.averaging)
+      ? input.averaging > 1 ? input.averaging / 12 : 0 : defaults.averageSeconds;
+    analysis.averageSeconds = number(input.averageSeconds, legacy, 0, 10);
+  }
+  if (['rta', 'target', 'persistence', 'waterfall'].includes(type)) {
+    analysis.minimum = number(input.minimum, type === 'target' ? -12 : -90, -150, 29);
+    analysis.maximum = number(input.maximum, Math.max(analysis.minimum + 1, type === 'target' ? 12 : 0), analysis.minimum + 1, 30);
+    analysis.visualSensitivity = number(input.visualSensitivity, 0, -30, 60);
+  }
   if (type === 'target') {
+    analysis.signalFloor = number(input.signalFloor, defaults.signalFloor, -100, -25);
     analysis.tolerance = number(input.tolerance, defaults.tolerance, .5, 12);
     if (typeof input.targetCurve === 'string' && input.targetCurve.trim() && input.targetCurve.length <= 16000) {
       try { parseCurve(input.targetCurve); analysis.targetCurve = input.targetCurve.trim(); }
@@ -70,9 +81,12 @@ export function normalizeConfig(type, candidate, floating = false) {
   }
   if ('seconds' in defaults) analysis.seconds = pick(input.seconds, ['6', '12', '30', '60'], defaults.seconds);
   if (type === 'spectrogram') {
-    analysis.floor = number(input.floor, defaults.floor, -130, -10);
-    analysis.ceiling = number(input.ceiling, Math.max(defaults.ceiling, analysis.floor + 1), analysis.floor + 1, 0);
-    analysis.threshold = number(input.threshold, Math.max(defaults.threshold, analysis.floor), analysis.floor, analysis.ceiling);
+    const previousDefaults = !input.intensityScale && input.floor === -75 && input.ceiling === -15 && input.threshold === -72;
+    const levels = previousDefaults ? defaults : input;
+    analysis.floor = number(levels.floor, defaults.floor, -120, -1);
+    analysis.ceiling = number(levels.ceiling, Math.max(defaults.ceiling, analysis.floor + 1), analysis.floor + 1, 0);
+    analysis.threshold = number(levels.threshold, analysis.floor, analysis.floor, analysis.ceiling);
+    analysis.intensityScale = 2;
     analysis.interpolation = pick(input.interpolation, ['smooth', 'nearest'], defaults.interpolation);
   }
   if (type === 'waterfall') analysis.style = pick(input.style, ['Malla', 'Capas', 'Superficie'], defaults.style);

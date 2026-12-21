@@ -5,10 +5,11 @@ export class Spectrum {
     this.sum=this.w.reduce((a,b)=>a+b,0); this.energy=this.w.reduce((a,b)=>a+b*b,0);
     this.re=new Float64Array(n); this.im=new Float64Array(n);
   }
-  analyze(x) {
+  analyze(x, dcReference) {
     const {n,fs,w,re,im}=this; if(x.length!==n) throw new RangeError('Frame length');
     let dc = 0;
-    if (this.removeDC) {
+    if (this.removeDC && Number.isFinite(dcReference)) dc = dcReference;
+    else if (this.removeDC) {
       // Project out the constant component before windowing. With a periodic Hann
       // this alters only bins 0 and 1 (and their conjugates), not the audio stream.
       for (let i = 0; i < n; i++) dc += x[i] * w[i];

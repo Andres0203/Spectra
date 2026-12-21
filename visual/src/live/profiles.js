@@ -1,3 +1,4 @@
+import { parseCalibrationFile } from './calibration-file.js';
 import { metrics } from '../registry.js';
 import { createProfile, matchesProfile, parseCurve } from '../dsp/spectra-calibration.mjs';
 
@@ -15,8 +16,10 @@ export function sourceIdentity(configuration, gain, deviceId = '') {
     sourceId: reportedId || JSON.stringify(['system-input', label, settings.groupId || '']),
     sampleRate: configuration.contextHz,
     gainId: JSON.stringify([reportedGain ? gain.trim() : null, settings.sampleRate ?? null, settings.channelCount ?? null, ...processing]),
-    knownUnprocessed: Boolean(settings.deviceId && reportedGain && processing.every(value => value === false)),
-    defaultRoute: !reportedId,
+    knownUnprocessed: Boolean(settings.deviceId && !['default', 'communications'].includes(settings.deviceId) && reportedGain && processing.every(value => value === false)),
+    defaultRoute: !deviceId,
+    identified: Boolean(settings.deviceId && !['default', 'communications'].includes(settings.deviceId)),
+    routeLabel: label,
   };
 }
 
@@ -26,16 +29,27 @@ export function verification(record) {
   return { evidence: record.evidence.trim(), metric: record.metric, lower: record.lower, upper: record.upper };
 }
 
-export function inputProfile(source, { name, offset, curveText = '', checked = null }) {
+export function inputProfile(source, { name, offset, curveText = '', checked = null,
+  microphone = '', serial = '', orientation = '', chain = '', calibrationFile = null }) {
   if (!validText(name)) throw new RangeError('Indica un nombre de perfil.');
   if (offset !== null && !finiteIn(offset, -100, 200)) throw new RangeError('Offset fuera de rango.');
   const check = verification(checked);
   if (checked && (!check || offset === null || !source.knownUnprocessed)) {
     throw new RangeError('La validación requiere rango, evidencia y procesamiento automático desactivado y reportado.');
   }
-  const profile = createProfile({ ...source, offset, curve: curveText.trim() ? parseCurve(curveText) : [] });
+  const imported = calibrationFile && parseCalibrationFile(calibrationFile.name, calibrationFile.text, calibrationFile.convention);
+  const profile = createProfile({ ...source, offset, curve: imported?.points ?? (curveText.trim() ? parseCurve(curveText) : []) });
   if (profile.curve.some(([, value]) => !finiteIn(value, -60, 60))) throw new RangeError('Corrección frecuencial fuera de rango (±60 dB).');
-  return { ...profile, name: name.trim(), checked: check };
+  return { ...profile, name: name.trim(), checked: check,
+    microphone: validText(microphone) ? microphone.trim() : '', serial: validText(serial) ? serial.trim() : '',
+    orientation: validText(orientation) ? orientation.trim() : '', chain: validText(chain) ? chain.trim() : '',
+    calibrationFile: imported && { name: imported.name, text: imported.text, convention: imported.convention } };
+}
+
+export function matchingProfile(inputs, source) {
+  if (!source.identified || inputs.selected === 'off') return null;
+  const matches = inputs.profiles.filter(profile => matchesProfile(profile, source));
+  return matches.find(profile => profile.id === inputs.selected) ?? (matches.length === 1 ? matches[0] : null);
 }
 
 export function calibrationFor(profile, source) {
@@ -45,16 +59,16 @@ export function calibrationFor(profile, source) {
 }
 
 export function readInputs(storage) {
-  const fallback = { deviceId: '', gain: '', profiles: [], selected: '' };
+  const fallback = { deviceId: '', gain: '', profiles: [], selected: '', fftSize: 8192 };
   try {
     const data = JSON.parse(storage.getItem(key));
-    return { deviceId: typeof data.deviceId === 'string' ? data.deviceId : '', gain: validText(data.gain) ? data.gain : '',
+    return { fftSize: [2048, 4096, 8192, 16384].includes(data.fftSize) ? data.fftSize : 8192, deviceId: typeof data.deviceId === 'string' ? data.deviceId : '', gain: validText(data.gain) ? data.gain : '',
       selected: typeof data.selected === 'string' ? data.selected : '',
       profiles: (Array.isArray(data.profiles) ? data.profiles : []).slice(0, 24).flatMap(profile => {
         try {
           if (!validText(profile.id)) return [];
           return [{ id: profile.id, ...inputProfile({ ...profile, knownUnprocessed: true },
-            { name: profile.name, offset: profile.offset, curveText: profile.curve.map(point => point.join(' ')).join('\n'),
+            { ...profile, curveText: profile.curve.map(point => point.join(' ')).join('\n'),
               checked: profile.checked }) }];
         } catch { return []; }
       }) };

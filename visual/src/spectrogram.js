@@ -1,4 +1,5 @@
 import { bandMean, frequencyBands } from './catalog.js';
+import { averagedHistory } from './spectrum.js';
 import { demoFeedbackStrength } from './providers.js';
 import { clamp, colorAt } from './gradient.js';
 
@@ -20,7 +21,7 @@ function samplingPlan(frequencies, width) {
 
 function ramp(appearance) {
   return Array.from({ length: 256 }, (_, i) => {
-    const hex = colorAt(appearance.stops, appearance.direction === 'solid' ? 0 : (i / 255) ** 1.28, appearance.interpolation);
+    const hex = colorAt(appearance.stops, appearance.direction === 'solid' ? 0 : (i / 255) ** .82, appearance.interpolation);
     const gain = Math.min(1, i / 38);
     return [1, 3, 5].map((start, channel) => Math.round([4, 8, 14][channel] * (1 - gain) +
       parseInt(hex.slice(start, start + 2), 16) * gain));
@@ -86,7 +87,10 @@ function writeRows(image, frame, cache, analysis, appearance, startRow = 0) {
 }
 
 export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now, theme) {
-  const { history, frequencies } = frame;
+  const { frequencies } = frame;
+  const history = analysis.mode === 'feedback' ? frame.history :
+    averagedHistory(frame.history, frame, analysis.averageSeconds, cache.average ??= {});
+  if (history !== frame.history) frame = { ...frame, history };
   if (!history?.length || frequencies?.length < 2 || !frequencies) return;
   const step = frame.historyStepMs ?? 1000 / 6;
   const rows = Math.max(2, Math.min(1024, Math.ceil(Number(analysis.seconds) * 1000 / step)));
