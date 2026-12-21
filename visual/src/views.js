@@ -270,7 +270,10 @@ export class Views {
         displayed = frozen.frame = { ...displayed, calibration: frame.calibration };
       }
       const scrolling = !frozen && module.type === 'spectrogram' && module.config.analysis.mode !== 'radial' && displayed.history?.length > 0;
-      if (!view.dirty && displayed === view.frame && !scrolling) continue;
+      const historicalSpectrum = module.type === 'waterfall' || module.type === 'persistence';
+      const unchangedHistory = historicalSpectrum && displayed.spectrumHistory &&
+        displayed.spectrumHistory === view.frame?.spectrumHistory;
+      if (!view.dirty && (displayed === view.frame || unchangedHistory) && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
       if (module.type === 'spectrogram') {

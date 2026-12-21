@@ -6,7 +6,31 @@ export class RTA {
     this.fft=new Spectrum(n,fs); this.fs=fs; this.n=n; this.df=fs/n; this.averageSeconds=averageSeconds; this.holdSeconds=holdSeconds; this.decay=decayDbPerSecond;
     this.bands=[]; const top=Math.min(maxHz,fs/2);
     if(fraction===0){for(let k=1;k<=n/2;k++){const hz=k*this.df;if(hz>=minHz&&hz<=top)this.bands.push({hz,low:hz-this.df/2,high:Math.min(fs/2,hz+this.df/2),weights:[[k,this.df]],resolved:true});}}
-    else {const g=10**.3; const offset=fraction%2===0?.5:0; const half=g**(1/(2*fraction)); for(let j=Math.floor(fraction*Math.log(minHz/1000)/Math.log(g))-1;j<=Math.ceil(fraction*Math.log(top/1000)/Math.log(g))+1;j++){const hz=1000*g**((j+offset)/fraction); if(hz<minHz||hz>top)continue; const low=hz/half,high=hz*half;if(high>fs/2)continue;const weights=[];for(let k=Math.max(0,Math.floor(low/this.df-.5));k<=Math.min(n/2,Math.ceil(high/this.df+.5));k++){const a=Math.max(0,(k-.5)*this.df),b=Math.min(fs/2,(k+.5)*this.df);const overlap=Math.max(0,Math.min(b,high)-Math.max(a,low));if(overlap)weights.push([k,overlap*this.df/(b-a)]);}this.bands.push({hz,low,high,weights,resolved:high-low>=2*this.df});}}
+    else {
+      const ratio = 10 ** .3;
+      const offset = fraction % 2 === 0 ? .5 : 0;
+      const half = ratio ** (1 / (2 * fraction));
+      const first = Math.floor(fraction * Math.log(minHz / 1000) / Math.log(ratio)) - 1;
+      const last = Math.ceil(fraction * Math.log(top / 1000) / Math.log(ratio)) + 1;
+      for (let band = first; band <= last; band++) {
+        const hz = 1000 * ratio ** ((band + offset) / fraction);
+        // Keep a band that overlaps the analysis range even when its exact
+        // centre is just outside it (for example the nominal 20 Hz band).
+        const low = Math.max(minHz, hz / half);
+        const high = Math.min(top, hz * half);
+        if (high <= low) continue;
+        const weights = [];
+        const firstBin = Math.max(0, Math.floor(low / this.df - .5));
+        const lastBin = Math.min(n / 2, Math.ceil(high / this.df + .5));
+        for (let bin = firstBin; bin <= lastBin; bin++) {
+          const left = Math.max(0, bin - .5) * this.df;
+          const right = Math.min(fs / 2, (bin + .5) * this.df);
+          const overlap = Math.max(0, Math.min(right, high) - Math.max(left, low));
+          if (overlap) weights.push([bin, overlap * this.df / (right - left)]);
+        }
+        this.bands.push({ hz, low, high, weights, resolved: high - low >= 2 * this.df });
+      }
+    }
     this.reset();
   }
   reset(){this.mean=null;this.peaks=null;this.age=null;}

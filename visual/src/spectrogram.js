@@ -6,10 +6,11 @@ const logPosition = hz => Math.log(hz / 20) / Math.log(1000);
 
 function samplingPlan(frequencies, width) {
   const centres = Array.from(frequencies, logPosition);
-  const indices = new Uint32Array(width), fractions = new Float32Array(width);
+  const indices = new Int32Array(width).fill(-1), fractions = new Float32Array(width);
   let bin = 0;
   for (let x = 0; x < width; x++) {
     const position = x / Math.max(1, width - 1);
+    if (position < centres[0] - 1e-8 || position > centres.at(-1) + 1e-8) continue;
     while (bin + 1 < centres.length - 1 && centres[bin + 1] < position) bin++;
     indices[x] = bin;
     fractions[x] = clamp((position - centres[bin]) / (centres[bin + 1] - centres[bin] || 1), 0, 1);
@@ -52,7 +53,7 @@ function modeRow(row, frame, offset, cache, analysis) {
   return values;
 }
 
-function writeRows(image, frame, cache, analysis, appearance) {
+function writeRows(image, frame, cache, analysis, appearance, startRow = 0) {
   const { data, width, height } = image;
   const { indices, fractions } = cache.plan;
   const smooth = analysis.interpolation === 'smooth' && analysis.mode !== 'bands';
@@ -60,11 +61,12 @@ function writeRows(image, frame, cache, analysis, appearance) {
   const { floor, ceiling, threshold } = analysis;
   const opacity = Math.min(1, .68 + appearance.fill);
   for (let y = 0; y < height; y++) {
-    const raw = frame.history.at(-1 - y);
-    const row = raw ? modeRow(raw, frame, y, cache, analysis) : null;
+    const offset = startRow + y;
+    const raw = frame.history.at(-1 - offset);
+    const row = raw ? modeRow(raw, frame, offset, cache, analysis) : null;
     for (let x = 0; x < width; x++) {
       let level;
-      if (row) {
+      if (row && indices[x] >= 0) {
         const left = indices[x], fraction = fractions[x];
         const next = Math.min(left + 1, dimension - 1);
         const a = row[left], b = row[next];
@@ -73,7 +75,7 @@ function writeRows(image, frame, cache, analysis, appearance) {
       let intensity = Number.isFinite(level) && level >= threshold ? clamp((level - floor) / (ceiling - floor), 0, 1) : 0;
       if (Number.isFinite(level) && analysis.mode === 'difference') intensity = clamp((level + 12) / 24, 0, 1);
       if (Number.isFinite(level) && analysis.mode === 'feedback') intensity = level;
-      const color = cache.ramp[Math.round(intensity * 255)];
+      const color = cache.ramp[Math.round(clamp(intensity, 0, 1) * 255)];
       const p = (y * width + x) * 4;
       data[p] = color[0] * opacity;
       data[p + 1] = color[1] * opacity;
@@ -109,17 +111,27 @@ export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, no
     cache.line = buffer.createImageData(width, 1);
   }
   if (reset || history !== cache.history) {
-    const shifted = !reset && history.at(-2) === cache.history?.at(-1);
-    if (shifted) {
-      buffer.drawImage(surface, 0, 0, width, rows - 1, 0, 1, width, rows - 1);
-      writeRows(cache.line, frame, cache, analysis, appearance);
-      buffer.putImageData(cache.line, 0, 0);
+    const index = frame.historyIndex ?? Math.round(frame.historyEndMs / step);
+    const advance = index - cache.index;
+    const append = !reset && cache.epoch === frame.epoch && advance > 0 && advance < rows &&
+      history.at(-1 - advance) === cache.history?.at(-1);
+    if (append) {
+      // Keep the raster circular. Missing capture slots and skipped paint ticks
+      // need only their new rows, without copying the canvas into itself.
+      for (let offset = advance - 1; offset >= 0; offset--) {
+        cache.head = (cache.head + rows - 1) % rows;
+        writeRows(cache.line, frame, cache, analysis, appearance, offset);
+        buffer.putImageData(cache.line, 0, cache.head);
+      }
     } else {
       const raster = buffer.createImageData(width, rows);
       writeRows(raster, frame, cache, analysis, appearance);
       buffer.putImageData(raster, 0, 0);
+      cache.head = 0;
     }
     cache.history = history;
+    cache.index = index;
+    cache.epoch = frame.epoch;
   }
 
   if (radial) {
@@ -139,8 +151,13 @@ export function drawSpectrogram(ctx, box, frame, appearance, analysis, cache, no
   ctx.rect(view.x, view.y, view.w, view.h);
   ctx.clip();
   ctx.imageSmoothingEnabled = analysis.interpolation === 'smooth' && analysis.mode !== 'bands';
-  if (scroll > 0) ctx.drawImage(surface, 0, 0, width, 1, view.x, view.y, view.w, scroll);
-  ctx.drawImage(surface, view.x, view.y + scroll, view.w, view.h);
+  if (scroll > 0) ctx.drawImage(surface, 0, cache.head, width, 1, view.x, view.y, view.w, scroll);
+  const firstRows = rows - cache.head;
+  const firstHeight = firstRows * rowHeight;
+  ctx.drawImage(surface, 0, cache.head, width, firstRows, view.x, view.y + scroll, view.w, firstHeight);
+  if (cache.head > 0) {
+    ctx.drawImage(surface, 0, 0, width, cache.head, view.x, view.y + scroll + firstHeight, view.w, view.h - firstHeight);
+  }
   ctx.restore();
 
   drawLegend(ctx, box, cache.ramp);
@@ -182,9 +199,10 @@ function drawRadial(ctx, box, source, cache, reset, appearance, theme) {
     cache.projection.forEach((offset, index) => {
       if (offset < 0) return;
       const pixel = index * 4;
-      output[pixel] = data[offset];
-      output[pixel + 1] = data[offset + 1];
-      output[pixel + 2] = data[offset + 2];
+      const actual = (offset + cache.head * source.width * 4) % data.length;
+      output[pixel] = data[actual];
+      output[pixel + 1] = data[actual + 1];
+      output[pixel + 2] = data[actual + 2];
       output[pixel + 3] = 255;
     });
     radialContext.putImageData(cache.ringImage, 0, 0);

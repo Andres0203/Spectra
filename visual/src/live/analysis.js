@@ -10,7 +10,7 @@ export class LiveAnalysis {
   constructor({ fs, source, profile, sessionId }) {
     Object.assign(this, { fs, source, profile, sessionId });
     this.engine = new SpectraEngine({
-      fs, n: fftSize, windows: integrationWindows, source, profile, sessionId, historySeconds: .3, rows: 512,
+      fs, n: fftSize, windows: integrationWindows, source, profile, sessionId, historySeconds: .3, rows: 512, removeDC: true,
     });
     // Observe the input of the original RTA stage without running a second FFT.
     const rta = this.engine.rta;
@@ -81,6 +81,7 @@ export class LiveAnalysis {
     });
     return { gap, offset, referenceError, frame: { spectrum, row, timeMs: latest.time * 1000, meters,
       bands: this.bands,
+      inputSpectrum: { dc: latest.inputDc, subBassDbfs: 10 * Math.log10(latest.inputSubBassPower) },
       feedback: latest.candidates.map(({ hz, level, status, score }) => ({ hz, level, strength: score / 100, severity: status === 'high' ? 'high' : 'warn' })),
     } };
   }

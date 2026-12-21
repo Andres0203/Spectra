@@ -38,6 +38,14 @@ export class LivePanels {
           diagnostics.invalidObservations + ' observaciones inválidas',
         ].join(' · ')));
       }
+      const signal = live.sample();
+      if (signal.status === 'real' && signal.inputSpectrum) {
+        const { dc, subBassDbfs } = signal.inputSpectrum;
+        const dcDb = 20 * Math.log10(Math.abs(dc));
+        const db = value => Number.isFinite(value) ? value.toFixed(1) + ' dBFS' : 'sin energía';
+        body.append(element('p', 'muted', 'Canal 1 · DC de la ventana: ' + db(dcDb) +
+          ' · Energía de 20 a 80 Hz tras separar DC, antes de aplicar el perfil: ' + db(subBassDbfs)));
+      }
       body.append(element('p', 'muted', live.active
         ? 'Detén la captura para cambiar la entrada. Los perfiles dependen del dispositivo, la ganancia y los ajustes reportados.'
         : 'Usa el mismo identificador solo cuando mantengas la cadena física y su ganancia.'));

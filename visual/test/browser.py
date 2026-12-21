@@ -101,6 +101,45 @@ with sync_playwright() as p:
     expect(page.locator('.meter-value').first).to_have_text('—')
     assert page.evaluate('window.isSecureContext')
     assert page.evaluate("""async () => {
+      const { drawSpectrogram } = await import('./src/spectrogram.js');
+      const { createInstance } = await import('./src/workspace.js');
+      const { appearance, analysis } = createInstance('spectrogram').config;
+      analysis.seconds = '6';
+      analysis.interpolation = 'nearest';
+      const canvas = document.createElement('canvas');
+      canvas.width = 180;
+      canvas.height = 60;
+      const ctx = canvas.getContext('2d');
+      const box = { x: 0, y: 0, w: 160, h: 60 };
+      const cache = {};
+      const frequencies = Array.from({ length: 512 }, (_, i) => 20 * 1000 ** (i / 511));
+      const tone = center => Float32Array.from(frequencies,
+        hz => Math.abs(Math.log2(hz / center)) < .1 ? -23 : -120);
+      const silence = new Float32Array(512).fill(NaN);
+      const history = [tone(60)];
+      const paint = index => drawSpectrogram(ctx, box, {
+        status: 'real', history: history.slice(), frequencies, historyStepMs: 100,
+        historyIndex: index, historyEndMs: 0, epoch: 1,
+      }, appearance, analysis, cache, 0, {});
+      const colored = (hz, row) => {
+        const x = Math.round(160 * Math.log(hz / 20) / Math.log(1000));
+        return Math.max(...ctx.getImageData(x, row, 1, 1).data.slice(0, 3)) > 80;
+      };
+      paint(0);
+      if (!colored(60, 0)) return false;
+      history.push(silence, tone(1000), tone(3000));
+      paint(3);
+      if (cache.head !== 57 || !colored(3000, 0) || !colored(1000, 1) ||
+          colored(60, 2) || !colored(60, 3)) return false;
+      for (let i = 4; i < 64; i++) {
+        history.push(i === 63 ? tone(60) : silence);
+        if (history.length > 60) history.shift();
+        // Keep the history step continuous even when the ring wraps.
+        paint(i);
+      }
+      return cache.head === 57 && colored(60, 0) && !colored(60, 1);
+    }"""), 'Spectrogram did not preserve the newest sub-bass row, skipped slots and raster position'
+    assert page.evaluate("""async () => {
       const url = document.querySelector('link[rel="manifest"]').href;
       const manifest = await (await fetch(url)).json();
       return manifest.display === 'standalone' && manifest.scope === './' &&

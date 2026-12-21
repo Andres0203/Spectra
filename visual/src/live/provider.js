@@ -193,7 +193,7 @@ export class LiveProvider {
           this.historyEnd = this.lastFrame;
         }
         this.frame = { ...values, status: 'real', id: ++this.id, epoch: this.epoch, timeMs,
-          historyEndMs: this.historyEnd, history: this.history, historyStepMs: run.historyStep,
+          historyEndMs: this.historyEnd, historyIndex: this.historySlot, history: this.history, historyStepMs: run.historyStep,
           spectrumHistory: this.spectrumHistory, feedbackHistory: this.feedbackHistory, meterHistory: this.meterHistory,
           spectralReference: run.spectralReference,
           frequencies: run.frequencies, calibration: run.calibration,

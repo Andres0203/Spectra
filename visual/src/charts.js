@@ -123,6 +123,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   const lower = spl ? (demo ? -35 : relative ? -90 : analysis.lower) : stability ? 0 : target || diagnostic ? -12 : -90;
   const upper = spl ? (demo ? -10 : relative ? 0 : analysis.upper) : stability ? 8 : target || diagnostic ? 12 : 0;
   const plotY = value => y + (upper - clamp(value, lower, upper)) / (upper - lower) * h;
+  const spectrumY = value => y + (upper - Math.min(value, upper)) / (upper - lower) * h;
   const plotX = i => x + logPosition(frame.frequencies[i]) * w;
   const requiresReference = graphReference(module, frame);
   const drawable = (demo || frame.status === 'real') && !requiresReference;
@@ -214,17 +215,28 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       if (!trace) continue;
       ctx.globalAlpha = persistence ? .07 + appearance.fill * .2 : .2 + .45 * (1 - i / count);
       const lane = i / count;
-      polyline(ctx, trace, j => waterfall ? x + lane * w * .28 + (plotX(j) - x) * .72 : plotX(j),
-        value => waterfall ? y + h * .33 + (plotY(value) - y) * .58 - lane * h * .41 : plotY(value));
-      if (waterfall && analysis.style !== 'Malla') {
+      const traceX = j => waterfall ? x + lane * w * .28 + (plotX(j) - x) * .72 : plotX(j);
+      const traceY = value => waterfall ? y + h * .33 + (spectrumY(value) - y) * .58 - lane * h * .41 : spectrumY(value);
+      if (waterfall) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, Math.max(0, traceY(lower) - y));
+        ctx.clip();
+      }
+      polyline(ctx, trace, traceX, traceY);
+      if (waterfall && analysis.style !== 'Malla' && trace.every(Number.isFinite)) {
+        const alpha = ctx.globalAlpha;
         ctx.fillStyle = ctx.strokeStyle;
-        ctx.lineTo(x + lane * w * .28 + w * .72, y + h * .96 - lane * h * .41);
-        ctx.lineTo(x + lane * w * .28, y + h * .96 - lane * h * .41);
+        ctx.lineTo(traceX(trace.length - 1), traceY(lower));
+        ctx.lineTo(traceX(0), traceY(lower));
         ctx.closePath();
         if (analysis.style === 'Capas') ctx.globalAlpha *= .42;
         ctx.fill();
+        ctx.globalAlpha = alpha;
+        polyline(ctx, trace, traceX, traceY);
       }
       ctx.stroke();
+      if (waterfall) ctx.restore();
     }
   } else if (module.type === 'rta' && frame.spectrum?.length) {
     const trace = displaySpectrum(frame, analysis, cache.rta ??= {});
@@ -232,7 +244,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     else {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      traceSpectrum(ctx, trace, plotX, plotY, analysis.interpolation === 'curve');
+      traceSpectrum(ctx, trace, plotX, spectrumY, analysis.interpolation === 'curve');
       ctx.stroke();
       if (trace.every(Number.isFinite)) {
         ctx.lineTo(plotX(trace.length - 1), y + h);
@@ -254,7 +266,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       cache.peak = Array.from(trace, (value, index) => Number.isFinite(cache.peak?.[index]) ?
         Math.max(value, cache.peak[index]) : value);
       ctx.globalAlpha = .5;
-      polyline(ctx, cache.peak, plotX, plotY);
+      polyline(ctx, cache.peak, plotX, spectrumY);
       ctx.stroke();
       ctx.globalAlpha = 1;
     } else cache.peak = null;

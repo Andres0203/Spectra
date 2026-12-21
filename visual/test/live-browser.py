@@ -37,7 +37,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             window.fixtureState = 'running';
             await context.resume();
             const channels = context.createChannelMerger(2);
-            for (const [index, hz, amplitude] of [[0, 1000, .25], [1, 3000, .65]]) {
+            for (const [index, hz, amplitude] of [[0, 1000, .25], [0, 60, .13], [1, 3000, .65]]) {
               const oscillator = new OscillatorNode(context, { frequency: hz });
               oscillator.connect(new GainNode(context, { gain: amplitude })).connect(channels, 0, index);
               oscillator.start();
@@ -84,6 +84,19 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         begin()
         expect(page.locator('.meter-value').first).to_contain_text('dBFS')
         expect(page.locator('[data-type=spectrogram] .graph-foot')).to_contain_text('dBFS/Hz')
+        page.wait_for_function("""() => {
+          const canvas = document.querySelector('[data-type=spectrogram] canvas');
+          const { width } = canvas.getBoundingClientRect();
+          const scale = canvas.width / width;
+          const ctx = canvas.getContext('2d');
+          const colored = hz => {
+            const x = Math.round((42 + (width - 89) * Math.log(hz / 20) / Math.log(1000)) * scale);
+            const pixels = ctx.getImageData(x, Math.ceil(16 * scale), 1, 16).data;
+            return pixels.some((value, index) => index % 4 < 3 && value > 110);
+          };
+          return colored(60) && colored(1000) && !colored(3000);
+        }""", timeout=10000)
+
         expect(page.get_by_text('Posible feedback')).to_be_visible(timeout=12000)
 
         settings('Ejemplos espectrales')

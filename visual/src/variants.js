@@ -39,8 +39,9 @@ export function drawDensity(ctx, box, frame, appearance, analysis, cache) {
       const trace = frame.history.at(-offset);
       for (let column = 0; column < columns; column++) {
         const db = trace[Math.round(column / (columns - 1) * (trace.length - 1))];
+        if (!Number.isFinite(db) || db < -90) continue;
         const row = Math.round(clamp(-db / 90, 0, 1) * (rows - 1));
-        if (Number.isFinite(row)) counts[row * columns + column]++;
+        counts[row * columns + column]++;
       }
     }
     const surface = cache.density ??= document.createElement('canvas');
