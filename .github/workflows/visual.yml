@@ -24,6 +24,10 @@ jobs:
           "$RUNNER_TEMP/spectra-test/bin/python" -m pip install playwright==1.62.0
           "$RUNNER_TEMP/spectra-test/bin/python" -m playwright install --with-deps webkit
           "$RUNNER_TEMP/spectra-test/bin/python" visual/test/browser.py webkit
+      - name: Verify live capture with a stereo fixture in Chromium
+        run: |
+          SPECTRA_CHROMIUM="$(command -v google-chrome)" \
+            "$RUNNER_TEMP/spectra-test/bin/python" visual/test/live-browser.py
       - uses: actions/upload-artifact@v5
         with:
           name: spectra-visual

@@ -4,13 +4,14 @@ import { demoMeterLevel } from './providers.js';
 
 export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, appearance, cache) {
   const key = analysis.bandWidth;
-  if (frame.frequencies !== cache.bandFrequencies || key !== cache.bandWidth) {
+  const measured = frame.bands?.[key];
+  if (!measured && (frame.frequencies !== cache.bandFrequencies || key !== cache.bandWidth)) {
     cache.bandFrequencies = frame.frequencies;
     cache.bandWidth = key;
     cache.bands = frequencyBands(frame.frequencies, Number(key));
   }
-  for (const band of cache.bands) {
-    const level = bandMean(trace, band.start, band.end);
+  for (const band of measured ?? cache.bands) {
+    const level = measured ? (analysis.averaging > 1 ? band.averageDbfs : band.dbfs) : bandMean(trace, band.start, band.end);
     if (!Number.isFinite(level)) continue;
     const left = box.x + logPosition(band.low) * box.w;
     const width = Math.max(1, (logPosition(band.high) - logPosition(band.low)) * box.w - 2);
@@ -20,6 +21,9 @@ export function drawBands(ctx, box, frame, trace, analysis, plotY, logPosition, 
     ctx.fillRect(left, top, width, bottom - top);
     ctx.globalAlpha = 1;
     ctx.fillRect(left, top, width, Math.min(appearance.line, bottom - top));
+    if (measured && analysis.peakHold && Number.isFinite(band.peakDbfs)) {
+      ctx.fillRect(left, plotY(band.peakDbfs), width, 1);
+    }
   }
 }
 

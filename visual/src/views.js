@@ -2,7 +2,7 @@ import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
 import { chartBox, drawChart, frequencyLabel } from './charts.js';
 import { clamp, cssGradient } from './gradient.js';
-import { absoluteLevel, demoMeterLevel, frameLabels, noSignal, sourceFrame } from './providers.js';
+import { demoMeterLevel, frameLabels, meterReading, noSignal, sourceFrame } from './providers.js';
 import { metrics, registry } from './registry.js';
 import { button, element, icon } from './ui.js';
 import { floatingBox } from './workspace.js';
@@ -170,7 +170,7 @@ export class Views {
       const detail = {
         meter: analysis.metric,
         rta: (analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
-          (analysis.feedback ? ' · Feedback Demo' : ''),
+          (analysis.feedback ? ' · Feedback' : ''),
         spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS',
       };
       view.sub.textContent = detail[module.type] ?? '';
@@ -268,11 +268,16 @@ export class Views {
       if (!view.dirty && displayed === view.frame && !scrolling) continue;
       view.frame = displayed;
       view.dirty = false;
+      if (module.type === 'spectrogram') {
+        view.unit.textContent = this.unit(module) + (displayed.status === 'real' ? ' · dBFS/Hz' : '');
+      }
       if (view.meter) this.paintMeter(view.meter, module, displayed);
       else if (module.type === 'history') view.unit.textContent = displayed.status === 'demo' ? 'Tiempo · dB relativos' : 'Tiempo · SPL';
       if (!view.meter) {
         drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
-        view.note.textContent = displayed.status === 'demo' ? 'Demo' : '';
+        view.note.textContent = displayed.status === 'demo' ? 'Demo' :
+          displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback && displayed.feedback?.length
+            ? 'Posible feedback' : '';
       }
     }
     if (this.provider !== noSignal) this.schedule();
@@ -295,25 +300,29 @@ export class Views {
   paintMeter(visual, module, frame) {
     const { metric, lower, upper, integration } = module.config.analysis;
     const { appearance } = module.config;
-    const level = absoluteLevel(frame, metric, integration);
+    const reading = meterReading(frame, metric, integration);
     const demo = frame.status === 'demo';
     const relative = demo ? Math.round(demoMeterLevel(Math.floor(frame.timeMs / 100) / 10, metric)) : null;
-    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, level, relative]);
+    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, reading, relative]);
     if (key === visual.key) return;
     visual.key = key;
-    visual.value.textContent = level === null ? '—' : level.toFixed(1) + ' dB SPL';
-    visual.meta.textContent = level === null
+    const min = reading?.unit === 'dBFS' ? -90 : lower;
+    const max = reading?.unit === 'dBFS' ? 0 : upper;
+    visual.value.replaceChildren(reading ? reading.value.toFixed(1) : '—');
+    if (reading) visual.value.append(element('span', 'meter-unit', ' ' + reading.unit));
+    visual.meta.textContent = !reading
       ? (frame.status === 'invalid' ? frameLabels.invalid :
         frame.calibration?.status === 'valid' ? 'Sin datos SPL' : 'Sin calibración SPL')
-      : [metric, metrics[metric].integration ? integration + ' s' : metrics[metric].time].filter(Boolean).join(' · ');
+      : [metric, metrics[metric].integration ? (integration === 'session' ? 'Sesión' : integration + ' s') : metrics[metric].time,
+        reading.warming ? 'Integración parcial' : null].filter(Boolean).join(' · ');
     visual.bar.style.width = demo ? (relative + 35) * 4 + '%' :
-      level === null ? '0%' : clamp((level - lower) / (upper - lower), 0, 1) * 100 + '%';
+      reading ? clamp((reading.value - min) / (max - min), 0, 1) * 100 + '%' : '0%';
     visual.demo.hidden = !demo;
     visual.demo.textContent = demo ? 'Demo · ' + relative + ' dB rel.' : '';
     visual.track.style.height = Math.ceil(appearance.line * 1.8) + 'px';
     visual.bar.style.background = cssGradient(appearance);
     visual.bar.style.opacity = String(appearance.fill);
-    if (appearance.grid) visual.limits.replaceChildren(element('span', '', String(lower)), element('span', '', String(upper)));
+    if (appearance.grid) visual.limits.replaceChildren(element('span', '', String(min)), element('span', '', String(max)));
     else visual.limits.textContent = '';
   }
 

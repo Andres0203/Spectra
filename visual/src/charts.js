@@ -1,6 +1,6 @@
 import { diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } from './variants.js';
 import { clamp, canvasGradient } from './gradient.js';
-import { absoluteLevel, frameLabels } from './providers.js';
+import { frameLabels } from './providers.js';
 import { displaySpectrum, traceSpectrum } from './spectrum.js';
 import { drawSpectrogram } from './spectrogram.js';
 
@@ -122,8 +122,8 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   const upper = spl ? (demo ? -10 : analysis.upper) : stability ? 8 : target || diagnostic ? 12 : 0;
   const plotY = value => y + (upper - clamp(value, lower, upper)) / (upper - lower) * h;
   const plotX = i => x + logPosition(frame.frequencies[i]) * w;
-  const drawable = demo || (frame.status === 'real' && !diagnostic &&
-    !(spectrogram && ['difference', 'feedback'].includes(analysis.mode)));
+  const drawable = demo || (frame.status === 'real' && (module.type === 'rta' ||
+    spectrogram && !['difference', 'feedback'].includes(analysis.mode)));
   ctx.fillStyle = theme.plot;
   ctx.fillRect(x, y, w, h);
 
@@ -151,7 +151,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     }
   }
 
-  if (!drawable || !frame.frequencies || (spl && !demo && absoluteLevel(frame, analysis.metric, analysis.integration) === null)) {
+  if (!drawable || !frame.frequencies) {
     if (width > 118 && height > 65) {
       ctx.font = '13px Jost, sans-serif';
       ctx.fillStyle = theme.muted;
@@ -232,7 +232,21 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
         ctx.globalAlpha = 1;
       }
     }
-    if (analysis.feedback && frame.status === 'demo') markers(ctx, frame.feedback ?? [], box, plotY, appearance.markers);
+    if (analysis.peakHold && analysis.mode !== 'bands') {
+      if (cache.peakEpoch !== frame.epoch || cache.peakTime > frame.timeMs || cache.peakFrequencies !== frame.frequencies) {
+        cache.peakEpoch = frame.epoch;
+        cache.peakFrequencies = frame.frequencies;
+        cache.peak = null;
+      }
+      cache.peakTime = frame.timeMs;
+      cache.peak = Array.from(trace, (value, index) => Number.isFinite(cache.peak?.[index]) ?
+        Math.max(value, cache.peak[index]) : value);
+      ctx.globalAlpha = .5;
+      polyline(ctx, cache.peak, plotX, plotY);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else cache.peak = null;
+    if (analysis.feedback) markers(ctx, frame.feedback ?? [], box, plotY, appearance.markers);
   }
   ctx.restore();
 }

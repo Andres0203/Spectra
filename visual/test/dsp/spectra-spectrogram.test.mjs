@@ -1,0 +1,11 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {Spectrogram} from '../../src/dsp/spectra-spectrogram.mjs';import {Spectrum} from '../../src/dsp/spectra-fft.mjs';
+const tone=(n,f=1000)=>Float32Array.from({length:n},(_,i)=>.5*Math.sin(2*Math.PI*f*i/48000));
+test('streaming overlap and timestamps',()=>{const s=new Spectrogram();assert.equal(s.push(tone(4096)),5);assert.ok(Math.abs(s.snapshot().times[1]-s.snapshot().times[0]-512/48000)<1e-12);});
+test('chunk independence',()=>{const x=tone(4096),a=new Spectrogram(),b=new Spectrogram();a.push(x);for(let i=0;i<x.length;i+=127)b.push(x.subarray(i,i+127));assert.deepEqual(a.snapshot(),b.snapshot());});
+test('tone localization',()=>{const s=new Spectrogram({n:8192,rows:1024});s.push(tone(8192));const {data,frequencies}=s.snapshot();assert.ok(Math.abs(frequencies[data.indexOf(Math.max(...data))]-1000)<10);});
+test('silence finite floor',()=>{const s=new Spectrogram();s.push(new Float32Array(2048));assert.ok(s.snapshot().data.every(v=>v===-120));});
+test('circular history chronological',()=>{const s=new Spectrogram({seconds:.02});s.push(tone(4096));assert.equal(s.count,2);assert.ok(s.snapshot().times[0]<s.snapshot().times[1]);});
+test('shared FFT',()=>{const s=new Spectrogram(),f=new Spectrum(2048,48000);s.append(f.analyze(tone(2048)),1);assert.equal(s.count,1);assert.throws(()=>s.append(f.analyze(tone(2048)),1));});
+test('log grid',()=>{const s=new Spectrogram();const f=s.frequencies;assert.ok(Math.abs(f[1]/f[0]-f[2]/f[1])<1e-12);});
+test('reset and invalid input',()=>{const s=new Spectrogram();s.push(tone(2048));s.reset();assert.equal(s.count,0);assert.throws(()=>s.push([0,NaN]));assert.equal(s.samples,0);assert.throws(()=>new Spectrogram({overlap:1}));});
+test('flat PSD interpolation',()=>{for(const interpolate of [true,false]){const s=new Spectrogram({interpolate});s.append({psd:new Float64Array(1025).fill(1e-6),binHz:48000/2048},0);assert.ok(s.snapshot().data.every(v=>v===-60));}});

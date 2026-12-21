@@ -1,0 +1,30 @@
+import {Spectrum} from './spectra-fft.mjs';
+import {RTA} from './spectra-rta.mjs';
+import {Spectrogram} from './spectra-spectrogram.mjs';
+import {Weighting} from './spectra-spl.mjs';
+import {FeedbackDetector} from './spectra-feedback.mjs';
+import {FeedbackDataset} from './spectra-feedback-dataset.mjs';
+import {matchesProfile,correctionAt} from './spectra-calibration.mjs';
+const db=p=>p>0?10*Math.log10(p):-Infinity;
+export class SpectraEngine {
+ constructor({fs=48000,n=8192,hop=n/4,windows=[60,900],weightings=['A','C','Z'],source=null,profile=null,sessionId='session',historySeconds=30,rows=256}={}){
+ if(!Number.isInteger(fs)||fs<8000||fs>96000||!Number.isInteger(hop)||hop<1||hop>n||hop/fs>.25||!Array.isArray(windows)||windows.length>8||windows.some(s=>!Number.isFinite(s)||s<=0||Math.round(s*fs)<1)||!Array.isArray(weightings)||!weightings.length||weightings.some(w=>!['A','C','Z'].includes(w)))throw new RangeError('configuration');
+ // Store rolling energy at 10 ms resolution rather than 900 seconds of PCM.
+ this.fs=fs;this.n=n;this.hop=hop;this.sessionId=sessionId;this.fft=new Spectrum(n,fs);this.rta=new RTA({n,fs,maxHz:Math.min(20000,fs/2)});this.spectrogram=new Spectrogram({n,fs,overlap:1-hop/n,seconds:historySeconds,rows});this.detector=new FeedbackDetector();this.dataset=new FeedbackDataset();
+ this.profile=profile&&source&&source.sampleRate===fs&&matchesProfile(profile,source)?profile:null;
+ this.gains=this.profile?.curve.length?Float64Array.from({length:n/2+1},(_,i)=>10**(correctionAt(this.profile.curve,i*fs/n)/20)):null;
+ // Bounded rolling energy buffers.
+ this.meters=new Map([...new Set(weightings)].map(w=>[w,new BlockEnergy(fs,w,windows,this.profile?.offset??null)]));this.ring=new Float32Array(n);this.frame=new Float32Array(n);this.reset();
+ }
+ reset(){this.samples=0;this.next=this.n;this.expected=null;this.latest=null;this.fftCount=0;this.rta.reset();this.spectrogram.reset();this.detector.reset();this.dataset.reset();for(const m of this.meters.values())m.reset();}
+ push(pcm,startSample=this.expected??0){if(!Number.isSafeInteger(startSample)||startSample<0||!Number.isSafeInteger(startSample+pcm.length))throw new RangeError('sample index');for(const x of pcm)if(!Number.isFinite(x)||Math.abs(x)>1)throw new RangeError('PCM outside normalized range');const gap=this.expected!==null&&startSample!==this.expected;if(gap)this.reset();this.expected=startSample+pcm.length;for(const m of this.meters.values())m.push(pcm);let produced=0;for(const x of pcm){this.ring[this.samples%this.n]=x;this.samples++;if(this.samples===this.next){for(let i=0;i<this.n;i++)this.frame[i]=this.ring[(this.samples+i)%this.n];const raw=this.fft.analyze(this.frame),time=(this.samples-this.n/2)/this.fs;this.fftCount++;const candidates=this.detector.update(raw,time);this.dataset.push(raw,time);let display=raw;if(this.gains){display={...raw,amplitude:raw.amplitude.map((v,i)=>v*this.gains[i]),psd:raw.psd.map((v,i)=>v*this.gains[i]**2)};}this.latest={time,candidates,rta:this.rta.update(display,this.hop/this.fs),clipped:raw.clipped};this.spectrogram.append(display,time);this.next+=this.hop;produced++;}}return {gap,produced};}
+ read(){return {latest:this.latest,meters:Object.fromEntries([...this.meters].map(([k,m])=>[k,m.read()])),fftCount:this.fftCount};}
+ capture(candidate){return this.dataset.capture(candidate,this.sessionId);}
+}
+// Rolling Leq uses completed 10 ms blocks, plus explicit warm-up status.
+class BlockEnergy {
+ constructor(fs,type,windows,offset){this.fs=fs;this.filter=new Weighting(fs,type);this.offset=offset;this.block=Math.round(fs*.01);this.windows=windows.map(s=>{const n=Math.round(s*fs/this.block);if(n<1||n>360000)throw new RangeError('rolling window');return {s:n*this.block/fs,buf:new Float64Array(n),sum:0};});this.reset();}
+ reset(){this.filter.reset();this.count=0;this.sum=this.fast=this.slow=this.peak=this.maxFast=0;for(const w of this.windows){w.buf.fill(0);w.sum=0;}this.partial=0;this.blocks=0;}
+ push(pcm){const af=-Math.expm1(-8/this.fs),as=-Math.expm1(-1/this.fs);for(const x of pcm){const y=this.filter.sample(x),p=y*y;this.count++;this.sum+=p;this.fast+=af*(p-this.fast);this.slow+=as*(p-this.slow);this.peak=Math.max(this.peak,p);this.maxFast=Math.max(this.maxFast,this.fast);this.partial+=p;if(this.count%this.block===0){for(const w of this.windows){const i=this.blocks%w.buf.length;w.sum+=this.partial-w.buf[i];w.buf[i]=this.partial;}this.blocks++;this.partial=0;}}}
+ read(){const l=p=>db(p)+(this.offset??0),r={unit:this.offset===null?"dBFS":"dB SPL (estimated)",fast:l(this.fast),slow:l(this.slow),peak:l(this.peak),maxFast:l(this.maxFast),leq:l(this.count?this.sum/this.count:0),seconds:this.count/this.fs};r.rolling=this.windows.map(w=>({seconds:w.s,ready:this.blocks>=w.buf.length,level:l(this.blocks?Math.max(0,w.sum)/(Math.min(this.blocks,w.buf.length)*this.block):0)}));return r;}
+}

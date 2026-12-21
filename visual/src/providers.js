@@ -74,3 +74,20 @@ export function createDemoProvider() {
     },
   };
 }
+
+// The engine reports relative energy even without a matching input profile.
+export function meterReading(frame, metric, integration) {
+  if (frame.status !== 'real') return null;
+  const result = frame.meters?.[metric[1]];
+  if (!result) return null;
+  const rolling = metric.endsWith('eq') && integration !== 'session'
+    ? result.rolling.find(item => Math.abs(item.seconds - Number(integration)) < .005) : null;
+  const value = metric.endsWith('eq') ? (integration === 'session' ? result.leq : rolling?.level) :
+    metric === 'LAF' ? result.fast : metric === 'LAS' ? result.slow : result.peak;
+  if (!Number.isFinite(value)) return null;
+  const warming = Boolean(rolling && !rolling.ready);
+  const { status, lower, upper, metric: verifiedMetric } = frame.calibration;
+  const unit = result.unit === 'dBFS' ? 'dBFS' :
+    status === 'valid' && metric === verifiedMetric && value >= lower && value <= upper && !warming ? 'dB SPL validado' : 'dB SPL estimado';
+  return { value, unit, warming };
+}

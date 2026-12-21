@@ -1,0 +1,12 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {RTA} from '../../src/dsp/spectra-rta.mjs';
+const n=8192,fs=48000;const tone=Float64Array.from({length:n},(_,i)=>.5*Math.sin(2*Math.PI*1000*i/fs));const zero=new Float64Array(n);const near=(a,b,t)=>assert.ok(Math.abs(a-b)<t,`${a} != ${b}`);
+test('tone band power',()=>{const r=new RTA();const b=r.analyze(tone).find(b=>b.hz===1000);near(b.dbfs,10*Math.log10(.125),.01);});
+test('all resolutions and ordered bands',()=>{for(const fraction of [0,1,3,6,12,24,48]){const r=new RTA({fraction});assert.ok(r.bands.length>0);assert.ok(r.bands.every((b,i)=>!i||b.hz>r.bands[i-1].hz));}});
+test('fractional edges contiguous',()=>{for(const fraction of [1,3,6,12,24,48]){const r=new RTA({fraction});r.bands.slice(1).forEach((b,i)=>near(b.low,r.bands[i].high,1e-8));}});
+test('silence',()=>assert.ok(new RTA().analyze(zero).every(b=>b.dbfs===-Infinity)));
+test('energy averaging',()=>{const r=new RTA({averageSeconds:1});r.analyze(tone);const b=r.analyze(zero,1).find(b=>b.hz===1000);near(b.averageDbfs,10*Math.log10(.125)-10/Math.LN10,.01);});
+test('peak hold and decay',()=>{const r=new RTA({holdSeconds:2,decayDbPerSecond:12});const p=r.analyze(tone).find(b=>b.hz===1000).peakDbfs;near(r.analyze(zero,1).find(b=>b.hz===1000).peakDbfs,p,.001);near(r.analyze(zero,2).find(b=>b.hz===1000).peakDbfs,p-12,.001);});
+test('flat PSD scales with bandwidth',()=>{const r=new RTA();const b=r.update({binHz:fs/n,psd:new Float64Array(n/2+1).fill(1)},1).find(b=>b.hz===1000);near(b.power,b.high-b.low,1e-8);});
+test('pink PSD equal energy per octave',()=>{const r=new RTA({fraction:1});const b=r.update({binHz:fs/n,psd:Float64Array.from({length:n/2+1},(_,k)=>1/Math.max(1,k*fs/n))},1);const a=b.find(b=>b.hz===1000),c=b.find(b=>b.hz>1900&&b.hz<2100);near(a.dbfs,c.dbfs,.01);});
+test('unresolved narrow low bands flagged',()=>assert.ok(new RTA({fraction:48}).bands.some(b=>!b.resolved)));
+test('reset and invalid inputs',()=>{const r=new RTA();r.analyze(tone);r.reset();assert.ok(r.analyze(zero).every(b=>b.averageDbfs===-Infinity));assert.throws(()=>r.analyze(zero,0));assert.throws(()=>new RTA({fraction:2}));});

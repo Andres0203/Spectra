@@ -67,7 +67,7 @@ export class Capture {
     Object.assign(this, { hooks, media, Context, Worklet });
   }
 
-  async start(rateHz, segmentId) {
+  async start(rateHz, segmentId, { deviceId = null, pcm = null } = {}) {
     if (this.active) return false;
     const run = {
       segmentId, phase: 'starting', transport: new TransportMonitor(), listeners: new AbortController(),
@@ -103,7 +103,9 @@ export class Capture {
       config.devicesBefore = await devices(media);
       check();
       const preferred = {
-        sampleRate: { ideal: rateHz }, channelCount: { ideal: 1 },
+        sampleRate: { ideal: rateHz },
+        ...(pcm ? {} : { channelCount: { ideal: 1 } }),
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
         autoGainControl: false, echoCancellation: false, noiseSuppression: false,
       };
       let constraints = { audio: preferred, video: false };
@@ -119,7 +121,7 @@ export class Capture {
           attempt.error = describeError(error);
           event('permission-result', attempt.error, 'error');
           check();
-          if (error.name !== 'OverconstrainedError' || constraints.audio === true) throw error;
+          if (deviceId || error.name !== 'OverconstrainedError' || constraints.audio === true) throw error;
           constraints = { audio: true, video: false };
         }
       }
@@ -172,6 +174,10 @@ export class Capture {
         event('processor-error', {}, 'error');
         void this.stop('processor-error');
       });
+      if (pcm) {
+        hooks.ready?.(config);
+        run.node.port.postMessage({ pcm }, [pcm]);
+      }
       run.startedMs = performance.now();
       run.phase = 'running';
       run.node.connect(context.destination);

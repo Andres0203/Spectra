@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {Spectrum} from '../../src/dsp/spectra-fft.mjs';import {FeedbackDetector} from '../../src/dsp/spectra-feedback.mjs';
+const n=8192,fs=48000,s=new Spectrum(n,fs);const frame=(f=2510,a=.1,h=0)=>s.analyze(Float64Array.from({length:n},(_,i)=>a*Math.sin(2*Math.PI*f*i/fs)+h*Math.sin(4*Math.PI*f*i/fs)));
+const run=(det,fn)=>{let r;for(let i=0;i<=20;i++)r=det.update(fn(i),i*.05);return r;};
+test('persistent tone',()=>{const r=run(new FeedbackDetector(),()=>frame());assert.ok(Math.abs(r[0].hz-2510)<1);});
+test('growing tone higher score',()=>{const a=run(new FeedbackDetector(),()=>frame())[0];const b=run(new FeedbackDetector(),i=>frame(2510,.02*10**(i/20)))[0];assert.ok(b.score>a.score);});
+test('transient rejected',()=>{const d=new FeedbackDetector();assert.deepEqual(d.update(frame(),0),[]);assert.deepEqual(d.update(frame(2510,0),.05),[]);});
+test('silence',()=>assert.deepEqual(run(new FeedbackDetector(),()=>frame(2510,0)),[]));
+test('harmonic penalty',()=>{const r=run(new FeedbackDetector(),()=>frame(500,.1,.08));assert.ok(r.some(x=>Math.abs(x.hz-500)<1));assert.ok(!r.some(x=>Math.abs(x.hz-1000)<1));});
+test('gap resets',()=>{const d=new FeedbackDetector();run(d,()=>frame());assert.deepEqual(d.update(frame(),2),[]);});
+test('clipping resets',()=>{const d=new FeedbackDetector();run(d,()=>frame());assert.deepEqual(d.update(frame(2510,1.2),1.05),[]);assert.deepEqual(d.update(frame(),1.1),[]);});
+test('invalid timestamp',()=>{const d=new FeedbackDetector();d.update(frame(),0);assert.throws(()=>d.update(frame(),0));});
+test('manual only',()=>assert.equal(run(new FeedbackDetector(),()=>frame())[0].recommendation.manualOnly,true));

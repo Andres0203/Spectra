@@ -1,5 +1,6 @@
 export const palettes = {
   Spectral: ['#9B45EE', '#3659F5', '#00BFEF', '#21D6B0', '#BCE83F', '#FFD43B', '#FF7849'],
+  Smaart: ['#171333', '#253882', '#3185BC', '#2CAA72', '#E2DC43', '#EF7A20', '#D63133'],
   Ice: ['#253567', '#00BFEF', '#D8F7FF'],
   Heat: ['#34155E', '#D32769', '#FF7849', '#FFD43B'],
 };

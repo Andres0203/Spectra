@@ -3,6 +3,7 @@ import { createDemoProvider, frameLabels, noSignal } from './providers.js';
 import { load, save } from './storage.js';
 import { Views } from './views.js';
 import { startSplash } from './splash.js';
+import { LiveProvider } from './live/provider.js';
 import { Workspace } from './workspace.js';
 
 const get = id => document.getElementById(id);
@@ -79,10 +80,28 @@ const views = new Views({
     currentStatus = frame.status;
     document.documentElement.dataset.source = frame.status;
     get('signal').textContent = frameLabels[frame.status];
+    get('signal').title = frame.reason ?? '';
     get('mini-signal').textContent = frame.status === 'demo' ? 'Demo' : frameLabels[frame.status];
   },
 });
-const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, notify });
+const live = new LiveProvider({ storage, notify, changed: () => {
+  get('capture').textContent = live.active ? 'Detener' : 'Capturar';
+  get('capture').setAttribute('aria-pressed', String(live.active));
+  get('demo').disabled = live.active;
+  views.invalidate();
+} });
+const dialogs = new Dialogs({ dialog: get('dialog'), workspace, views, commit, notify, live });
+
+get('capture').onclick = async () => {
+  if (live.active) return live.stop();
+  demo = false;
+  get('demo').setAttribute('aria-pressed', 'false');
+  views.use(live);
+  try { await live.start(); }
+  catch (error) { views.use(noSignal); notify(error.message); }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) void live.stop(); });
+window.addEventListener('pagehide', () => { void live.stop(); });
 
 get('workspace-picker').onclick = () => dialogs.workspaces();
 get('settings').onclick = () => dialogs.settings();

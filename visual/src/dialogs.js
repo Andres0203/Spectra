@@ -5,9 +5,13 @@ import { defaultAppearance, metrics, registry } from './registry.js';
 import { presets } from './workspace.js';
 import { button, checkbox, element, field, icon, numeric, select } from './ui.js';
 
+import { LivePanels } from './live/panels.js';
+
 export class Dialogs {
-  constructor({ dialog, workspace, views, commit, render, notify }) {
-    Object.assign(this, { dialog, workspace, views, commit, render, notify });
+  constructor({ dialog, workspace, views, commit, render, notify, live }) {
+    Object.assign(this, { dialog, workspace, views, commit, render, notify, live });
+    this.live = live;
+    this.livePanels = new LivePanels(this, live);
     dialog.setAttribute('aria-labelledby', 'dialog-title');
     dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
   }
@@ -159,7 +163,7 @@ export class Dialogs {
     body.append(field('Encabezado', select(headers, module.config.header, header => {
       this.workspace.configure(module.id, { ...module.config, header }); this.commit();
     })));
-    const group = ['Spectral', 'Ice', 'Heat', 'Custom'];
+    const group = [['Spectral', 'FLUX · Spectral'], ['Smaart', 'Smaart'], 'Ice', 'Heat', 'Custom'];
     body.append(field('Paleta', select(group, appearance.palette, value => {
       if (value === 'Custom') return this.gradient(module);
       update({ palette: value, stops: paletteStops(value) });
@@ -243,14 +247,17 @@ export class Dialogs {
       body.append(element('p', 'muted', 'Visualización de datos sintéticos en Demo.'));
     }
     if (module.type === 'rta') {
-      body.append(field('Marcadores de feedback · Demo', checkbox(analysis.feedback, feedback => update({ feedback }))),
-        field('Resolución futura', select(['2048', '4096', '8192', '16384'], analysis.resolution, resolution => update({ resolution }))),
+      body.append(field('Marcadores de posible feedback', checkbox(analysis.feedback, feedback => update({ feedback }))),
+        field('FFT de captura compartida', element('strong', '', '8192 muestras')),
+        field('Preferencia de resolución (reserva)', select(['2048', '4096', '8192', '16384'], analysis.resolution,
+          resolution => update({ resolution }))),
         field('Suavizado (octavas)', select(octaveSmoothing, analysis.smoothing, smoothing => update({ smoothing }))),
         field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
           interpolation => update({ interpolation }))),
         field('Promediado temporal (frames)', numeric('number', analysis.averaging, averaging => update({ averaging }), { min: 1, max: 32 })),
-        field('Retención de pico futura', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
-        element('p', 'muted', 'Promedio de 1 frame: desactivado. El espectro original queda disponible para el detector futuro.'));
+        field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
+        element('p', 'muted', 'Promedio de 1 frame: desactivado. El detector usa la FFT original antes del suavizado visual.'));
+      if (analysis.feedback) this.actions(body, [['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
     if (module.type === 'target') body.append(field('Tolerancia visual (dB)', numeric('number', analysis.tolerance,
       tolerance => update({ tolerance }), { min: .5, max: 12, step: .5 })));
@@ -259,9 +266,9 @@ export class Dialogs {
         numeric('number', analysis[key], value => {
           update({ [key]: value }); this.module(module.id, 'Analysis');
         }, { min, max, step: 1 }));
-      body.append(limit('Piso (dBFS)', 'floor', -130, -10),
-        limit('Techo (dBFS)', 'ceiling', analysis.floor + 1, 0),
-        limit('Umbral de color (dBFS)', 'threshold', analysis.floor, analysis.ceiling),
+      body.append(limit('Piso (dB)', 'floor', -130, -10),
+        limit('Techo (dB)', 'ceiling', analysis.floor + 1, 0),
+        limit('Umbral de color (dB)', 'threshold', analysis.floor, analysis.ceiling),
         field('Interpolación visual', select([['smooth', 'Suave'], ['nearest', 'Por banda']], analysis.interpolation,
           interpolation => update({ interpolation }))));
     }
@@ -278,7 +285,7 @@ export class Dialogs {
       ], analysis.integration, integration => update({ integration }))));
       body.append(field('Límite visual inferior', numeric('number', analysis.lower, lower => update({ lower }), { min: 20, max: 139 })),
         field('Límite visual superior', numeric('number', analysis.upper, upper => update({ upper }), { min: analysis.lower + 1, max: 140 })),
-        element('p', 'muted', 'El nivel SPL requiere un proveedor real con calibración válida.'));
+        element('p', 'muted', 'Sin perfil de sensibilidad se muestran dBFS. El SPL validado requiere evidencia física y rango verificado.'));
     }
   }
 
@@ -357,14 +364,17 @@ export class Dialogs {
       })), field('Ocultar cabecera en Live', checkbox(data.autoHide, enabled => {
         data.autoHide = enabled; this.commit();
       })));
-      this.actions(body, [['Calibración SPL', () => this.calibration()]]);
+      this.actions(body, [['Calibración SPL', () => this.calibration()],
+        ['Entrada de audio', () => this.livePanels.input()], ['Ejemplos espectrales', () => this.livePanels.dataset()]]);
     });
   }
 
   calibration(edit = false) {
     const stored = this.workspace.data.calibrationDraft;
     this.show('Calibración SPL', body => {
-      body.append(element('p', '', 'Sin calibración SPL'),
+      const status = this.live.sample().calibration?.status;
+      body.append(element('p', '', status === 'valid' ? 'Perfil con verificación física registrada' :
+        status === 'estimated' ? 'SPL estimado' : 'Sin calibración SPL'),
         element('p', 'muted', 'Se requiere una cadena de captura conectada y una referencia acústica válida. La referencia preparada se guarda como borrador.'));
       let reference = stored.reference;
       if (edit) body.append(field('Referencia del borrador (dB SPL)', numeric('number', reference, value => {
@@ -373,7 +383,8 @@ export class Dialogs {
       this.actions(body, edit ? [
         ['Cancel', () => this.calibration()],
         ['Apply · guardar borrador', () => { stored.reference = reference; this.commit(); this.calibration(); }, false, 'primary'],
-      ] : [['Volver', () => this.settings()], ['Edit', () => this.calibration(true)]]);
+      ] : [['Volver', () => this.settings()], ['Edit', () => this.calibration(true)],
+        ['Perfil y offset', () => this.livePanels.profile(), this.live.sample().status !== 'real']]);
     });
   }
 }
