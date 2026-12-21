@@ -1,0 +1,80 @@
+import { bandWidths, headers, modes } from './catalog.js';
+import { octaveSmoothing } from './spectrum.js';
+import { number, normalizeStops, paletteStops, palettes } from './gradient.js';
+
+export const metrics = {
+  LAeq: { weighting: 'A', integration: true },
+  LCeq: { weighting: 'C', integration: true },
+  LZeq: { weighting: 'Z', integration: true },
+  LAF: { weighting: 'A', time: 'Fast · 125 ms' },
+  LAS: { weighting: 'A', time: 'Slow · 1 s' },
+  LCpeak: { weighting: 'C', time: 'Pico' },
+};
+
+export const registry = {
+  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', peakHold: false } },
+  target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3 } },
+  spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { seconds: '30', floor: -75, ceiling: -15, threshold: -72, interpolation: 'smooth' } },
+  persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12' } },
+  diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12' } },
+  waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas' } },
+  meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110 } },
+  history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
+};
+
+export const knownType = type => Object.hasOwn(registry, type);
+export const defaultAppearance = floating => ({
+  palette: 'Spectral', direction: 'horizontal', interpolation: 'smooth', stops: paletteStops('Spectral'),
+  background: floating ? .82 : .65, fill: .32, line: 1.6, markers: .85, grid: true,
+});
+
+export const pick = (value, options, fallback) => options.includes(value) ? value : fallback;
+export const cleanName = (value, fallback) => typeof value === 'string' && value.trim() ? value.trim().slice(0, 60) : fallback;
+
+export function normalizeConfig(type, candidate, floating = false) {
+  const source = candidate?.appearance ?? {};
+  const base = defaultAppearance(floating);
+  const appearance = {
+    palette: pick(source.palette, [...Object.keys(palettes), 'Custom'], base.palette),
+    direction: pick(source.direction, ['horizontal', 'vertical', 'diagonal', 'solid'], base.direction),
+    interpolation: pick(source.interpolation, ['smooth', 'stepped'], base.interpolation),
+    stops: normalizeStops(source.stops),
+    background: number(source.background, base.background, 0, 1),
+    fill: number(source.fill, base.fill, 0, 1),
+    line: number(source.line, base.line, .5, 5),
+    markers: number(source.markers, base.markers, 0, 1),
+    grid: typeof source.grid === 'boolean' ? source.grid : true,
+  };
+  const defaults = registry[type].analysis;
+  const input = candidate?.analysis ?? {};
+  const analysis = { ...defaults };
+  if (modes[type]) analysis.mode = pick(input.mode, modes[type].map(([key]) => key), modes[type][0][0]);
+  if (type === 'rta' || type === 'spectrogram') {
+    analysis.bandWidth = pick(input.bandWidth, bandWidths.map(([key]) => key), '3');
+  }
+  if (type === 'rta') {
+    analysis.feedback = input.feedback === true;
+    analysis.peakHold = input.peakHold === true;
+    analysis.smoothing = pick(input.smoothing ?? input.bands, octaveSmoothing, defaults.smoothing);
+    analysis.interpolation = pick(input.interpolation, ['curve', 'linear'], defaults.interpolation);
+    analysis.resolution = pick(input.resolution, ['2048', '4096', '8192', '16384'], defaults.resolution);
+    analysis.averaging = Math.round(number(input.averaging, defaults.averaging, 1, 32));
+  }
+  if (type === 'target') analysis.tolerance = number(input.tolerance, defaults.tolerance, .5, 12);
+  if ('seconds' in defaults) analysis.seconds = pick(input.seconds, ['6', '12', '30', '60'], defaults.seconds);
+  if (type === 'spectrogram') {
+    analysis.floor = number(input.floor, defaults.floor, -130, -10);
+    analysis.ceiling = number(input.ceiling, Math.max(defaults.ceiling, analysis.floor + 1), analysis.floor + 1, 0);
+    analysis.threshold = number(input.threshold, Math.max(defaults.threshold, analysis.floor), analysis.floor, analysis.ceiling);
+    analysis.interpolation = pick(input.interpolation, ['smooth', 'nearest'], defaults.interpolation);
+  }
+  if (type === 'waterfall') analysis.style = pick(input.style, ['Malla', 'Capas', 'Superficie'], defaults.style);
+  if ('metric' in defaults) {
+    analysis.metric = pick(input.metric, Object.keys(metrics), defaults.metric);
+    analysis.integration = pick(input.integration, ['1', '10', '30', '60', '300', '900', 'session'], defaults.integration);
+    analysis.lower = number(input.lower, defaults.lower, 20, 139);
+    analysis.upper = number(input.upper, defaults.upper, analysis.lower + 1, 140);
+    if (analysis.upper <= analysis.lower) analysis.upper = analysis.lower + 1;
+  }
+  return { appearance, analysis, header: pick(candidate?.header, headers.map(([key]) => key), 'auto') };
+}

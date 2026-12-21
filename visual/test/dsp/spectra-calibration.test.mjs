@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {parseCurve,correctionAt,estimateOffset,createProfile,matchesProfile,correctSpectrum} from '../../src/dsp/spectra-calibration.mjs';
+import {Spectrum} from '../../src/dsp/spectra-fft.mjs';
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+test('parse and sort',()=>assert.deepEqual(parseCurve('# mic\n1000,6\n100 0'),[[100,0],[1000,6]]));
+test('log interpolation',()=>near(correctionAt([[100,0],[1000,6]],Math.sqrt(100000)),3));
+test('outside range neutral',()=>assert.equal(correctionAt([[100,2],[1000,6]],20),0));
+test('reject duplicates and invalid',()=>{assert.throws(()=>parseCurve('100 0\n100 2'));assert.throws(()=>parseCurve('bad'));});
+test('offset known RMS',()=>near(estimateOffset(94,[.1,-.1]),114));
+test('reject clipping silence invalid',()=>{for(const x of [[1],[0],[NaN],[]])assert.throws(()=>estimateOffset(94,x));});
+test('profile identity',()=>{const p=createProfile({sourceId:'MM1',gainId:'fixed',sampleRate:48000});assert.ok(matchesProfile(p,p));assert.ok(!matchesProfile(p,{...p,gainId:'changed'}));});
+test('FFT correction preserves original and scales power',()=>{const f=new Spectrum(8192,48000).analyze(Float32Array.from({length:8192},(_,i)=>.1*Math.sin(2*Math.PI*1000*i/48000)));const p=createProfile({sourceId:'MM1',gainId:'fixed',sampleRate:48000,curve:[[20,6],[20000,6]]});const c=correctSpectrum(f,p);near(c.amplitude[171]/f.amplitude[171],10**.3);near(c.psd[171]/f.psd[171],10**.6);assert.equal(c.rms,f.rms);assert.notEqual(c.psd,f.psd);});

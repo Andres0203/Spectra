@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {SpectraEngine} from '../../src/dsp/spectra-engine.mjs';
+const make=()=>new SpectraEngine({fs:48000,n:2048,hop:512,windows:[.02,.04],weightings:['Z','Z'],rows:32});
+test('one FFT per hop, shared RTA and spectrogram',()=>{const e=make();assert.equal(e.push(new Float32Array(4096)).produced,5);assert.equal(e.read().fftCount,5);assert.equal(e.spectrogram.snapshot().columns,5);assert.ok(e.read().latest.rta.length);assert.equal(e.meters.size,1);});
+test('rolling energy and warmup',()=>{const e=make();e.push(new Float32Array(480).fill(.5));assert.equal(e.read().meters.Z.rolling[0].ready,false);e.push(new Float32Array(960).fill(.25));const r=e.read().meters.Z.rolling[0];assert.equal(r.ready,true);assert.ok(Math.abs(r.level-20*Math.log10(.25))<1e-9);});
+test('chunk independent',()=>{const a=make(),b=make(),x=Float32Array.from({length:5000},(_,i)=>.2*Math.sin(i*.1));a.push(x);for(let i=0;i<x.length;i+=137)b.push(x.subarray(i,i+137));assert.deepEqual(a.read(),b.read());});
+test('gap resets history and levels',()=>{const e=make();e.push(new Float32Array(4096));assert.equal(e.push(new Float32Array(480).fill(.5),5000).gap,true);assert.equal(e.read().latest,null);assert.equal(e.read().meters.Z.seconds,.01);});
+test('invalid PCM does not mutate',()=>{const e=make();assert.throws(()=>e.push([.1,NaN]));assert.equal(e.read().meters.Z.seconds,0);});
+test('calibration source mismatch stays uncalibrated',()=>{const e=new SpectraEngine({windows:[],profile:{sourceId:'a',gainId:'g',sampleRate:48000,offset:126,curve:[]},source:{sourceId:'b',gainId:'g',sampleRate:48000}});assert.equal(e.read().meters.A.unit,'dBFS');});

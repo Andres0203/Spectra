@@ -1,0 +1,402 @@
+import { modeName } from './catalog.js';
+import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
+import { chartBox, drawChart, frequencyLabel } from './charts.js';
+import { clamp, cssGradient } from './gradient.js';
+import { demoMeterLevel, frameLabels, meterReading, noSignal, sourceFrame } from './providers.js';
+import { metrics, registry } from './registry.js';
+import { button, element, icon } from './ui.js';
+import { floatingBox } from './workspace.js';
+
+export class Views {
+  provider = noSignal;
+  frame = noSignal.sample();
+  views = new Map();
+  frozen = new Map();
+  timer = null;
+
+  constructor({ workspace, root, dock, floats, full, onMenu, onFrame, commit, persist }) {
+    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFrame, commit, persist });
+    this.resize = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === root)) { this.position(); this.placeDock(); }
+      for (const entry of entries) {
+        const view = this.views.get(entry.target.closest('.module')?.dataset.module);
+        if (view) view.dirty = true;
+      }
+      this.schedule();
+    });
+    this.resize.observe(root);
+    this.visibility = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const view = this.views.get(entry.target.dataset.module);
+        if (view) { view.visible = entry.isIntersecting; view.dirty = true; }
+      }
+      this.schedule();
+    }, { root });
+    document.addEventListener('visibilitychange', () => this.schedule());
+    document.fonts?.ready.then(() => this.invalidate());
+  }
+
+  use(provider) {
+    this.provider = provider;
+    this.frozen.clear();
+    this.reconcile();
+  }
+
+  freeze(id) {
+    if (this.frozen.has(id)) this.frozen.delete(id);
+    else this.frozen.set(id, { frame: this.views.get(id)?.frame ?? this.frame, at: performance.now() });
+    this.reconcile();
+  }
+
+  schedule() {
+    if (this.timer !== null || document.hidden) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.paint();
+    }, this.provider !== noSignal ? 33 : 0);
+  }
+
+  invalidate() {
+    for (const view of this.views.values()) view.dirty = true;
+    this.schedule();
+  }
+
+  create(module) {
+    const card = element('section', 'module');
+    card.dataset.module = module.id;
+    card.dataset.type = module.type;
+    const title = element('h2', 'module-title');
+    title.id = 'module-' + module.id;
+    card.setAttribute('aria-labelledby', title.id);
+    const identity = element('span', 'module-identity');
+    const sub = element('span', 'module-detail');
+    const state = element('span', 'module-state');
+    const grip = button('⠿', null, 'module-grip icon-button');
+    const menu = button('⋮', () => this.onMenu(module.id), 'module-menu icon-button');
+    const head = element('header', 'module-head');
+    head.append(icon(registry[module.type].icon), title);
+    const controls = element('div', 'module-controls');
+    controls.append(menu);
+    card.append(head, controls, grip);
+    const view = { card, title, identity, sub, state, menu, grip, dirty: true, visible: true, cache: {} };
+    if (module.type === 'meter') {
+      const meter = element('div', 'meter');
+      const track = element('div', 'meter-track');
+      view.meter = { value: element('output', 'meter-value'), meta: element('span', 'meter-meta'),
+        track, bar: element('span'), demo: element('span', 'meter-demo'), limits: element('div', 'meter-limits') };
+      track.append(view.meter.bar);
+      const label = element('div', 'meter-label');
+      label.append(identity, sub, state);
+      meter.append(label, view.meter.value, view.meter.meta, track, view.meter.demo, view.meter.limits);
+      card.append(meter);
+    } else {
+      const graph = element('div', 'graph');
+      view.canvas = element('canvas');
+      view.note = element('span', 'graph-note');
+      view.canvas.setAttribute('role', 'img');
+      view.canvas.setAttribute('aria-label', registry[module.type].title);
+      graph.append(view.canvas, view.note);
+      const foot = element('div', 'graph-foot');
+      view.cursor = element('span');
+      view.unit = element('span');
+      foot.append(identity, view.unit, sub, state, view.cursor);
+      view.canvas.addEventListener('pointermove', event => {
+        const current = this.workspace.find(module.id);
+        if (!current || current.type === 'history' || current.type === 'diagnostics' && current.config.analysis.mode === 'balance' ||
+            current.type === 'spectrogram' && current.config.analysis.mode === 'radial') return;
+        const rect = view.canvas.getBoundingClientRect();
+        const box = chartBox(rect.width, rect.height);
+        const horizontal = current.type === 'spectrogram' && current.config.analysis.mode === 'horizontal';
+        const position = clamp(horizontal ? 1 - (event.clientY - rect.top - box.y) / box.h :
+          (event.clientX - rect.left - box.x) / box.w, 0, 1);
+        view.cursor.textContent = this.frame.status === 'none' ? '' : frequencyLabel(20 * 1000 ** position) + ' Hz';
+      });
+      view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
+      card.append(graph, foot);
+      this.resize.observe(view.canvas);
+    }
+    const resize = button('', null, 'resize');
+    resize.setAttribute('aria-label', 'Redimensionar ' + module.name);
+    card.append(resize);
+    card.addEventListener('pointerdown', () => {
+      if (this.workspace.maximized || !this.workspace.stack(module.id)) return;
+      this.applyStack();
+      this.persist();
+    }, { capture: true });
+    grip.addEventListener('pointerdown', event => this.startDrag(event, module.id, 'move'));
+    resize.addEventListener('pointerdown', event => this.startDrag(event, module.id, 'size'));
+    this.resize.observe(card);
+    this.visibility.observe(card);
+    return view;
+  }
+
+  reconcile() {
+    const modules = this.workspace.current.modules;
+    const live = new Set(modules.map(module => module.id));
+    for (const [id, view] of this.views) {
+      if (live.has(id)) continue;
+      this.resize.unobserve(view.card);
+      if (view.canvas) this.resize.unobserve(view.canvas);
+      this.visibility.unobserve(view.card);
+      view.card.remove();
+      this.views.delete(id);
+      this.frozen.delete(id);
+    }
+    const max = this.workspace.maximized;
+    this.full.hidden = !max;
+    this.dock.inert = this.floats.inert = Boolean(max);
+    this.root.classList.toggle('editing', this.workspace.editing);
+    const contents = new Map([[this.dock, []], [this.floats, []], [this.full, []]]);
+    for (const module of modules) {
+      const view = this.views.get(module.id) ?? this.create(module);
+      this.views.set(module.id, view);
+      const destination = module.id === max ? this.full : module.floating ? this.floats : this.dock;
+      contents.get(destination).push(view.card);
+      view.card.classList.toggle('is-max', module.id === max);
+      view.card.dataset.header = module.config.header;
+      view.card.dataset.visualization = module.config.analysis.mode ?? module.type;
+      view.card.classList.toggle('frozen', this.frozen.has(module.id));
+      view.card.style.setProperty('--span', module.span);
+      view.card.style.setProperty('--rows', module.rows);
+      view.card.style.setProperty('--opacity', module.config.appearance.background);
+      const mode = modeName(module.type, module.config.analysis.mode);
+      view.title.textContent = module.name === registry[module.type].title && mode ? mode : module.name;
+      view.identity.textContent = view.title.textContent;
+      view.grip.setAttribute('aria-label', 'Mover ' + module.name);
+      if (view.unit) view.unit.textContent = this.unit(module);
+      view.menu.setAttribute('aria-label', 'Menú de ' + module.name);
+      view.menu.setAttribute('aria-haspopup', 'dialog');
+      const { analysis } = module.config;
+      const detail = {
+        meter: analysis.metric,
+        rta: (analysis.smoothing === 'Off' ? 'Suavizado Off' : analysis.smoothing + ' oct') +
+          (analysis.feedback ? ' · Feedback' : ''),
+        spectrogram: analysis.seconds + ' s · ' + analysis.floor + ' a ' + analysis.ceiling + ' dBFS',
+      };
+      view.sub.textContent = detail[module.type] ?? '';
+      view.state.textContent = this.frozen.has(module.id) ? 'Freeze' : '';
+      view.state.hidden = !this.frozen.has(module.id);
+      view.dirty = true;
+    }
+    const grid = this.workspace.layout(this.columns());
+    contents.get(this.dock).sort((a, b) => inDockOrder(grid.get(a.dataset.module), grid.get(b.dataset.module)));
+    for (const [container, children] of contents) {
+      children.forEach((child, index) => {
+        const current = container.children[index];
+        if (current !== child) container.insertBefore(child, current ?? null);
+      });
+      while (container.children.length > children.length) {
+        container.lastElementChild.remove();
+      }
+    }
+    this.applyStack();
+    this.position();
+    this.placeDock();
+    const style = getComputedStyle(document.documentElement);
+    this.theme = Object.fromEntries(['grid', 'plot', 'muted'].map(key => [key, style.getPropertyValue('--' + key).trim()]));
+    this.schedule();
+  }
+
+  columns() {
+    return matchMedia('(max-width: 620px)').matches ? 1 : dockColumns;
+  }
+
+  placeDock() {
+    for (const [id, box] of this.workspace.layout(this.columns())) {
+      const card = this.views.get(id)?.card;
+      if (card?.parentElement === this.dock) this.applyDockBox(card, box);
+    }
+  }
+
+  applyDockBox(card, box) {
+    card.style.setProperty('--col', box.column + 1);
+    card.style.setProperty('--row', box.row + 1);
+    card.style.setProperty('--span', box.span);
+    card.style.setProperty('--rows', box.rows);
+  }
+
+  applyStack() {
+    const windows = this.workspace.current.modules.filter(module => module.floating).sort((a, b) => a.z - b.z);
+    windows.forEach((module, index) => {
+      const card = this.views.get(module.id)?.card;
+      if (card) card.style.zIndex = this.workspace.maximized === module.id ? '' : String(index + 1);
+    });
+    for (const module of this.workspace.current.modules) {
+      if (!module.floating) {
+        const card = this.views.get(module.id)?.card;
+        if (card) card.style.zIndex = '';
+      }
+    }
+  }
+
+  position() {
+    const area = this.area();
+    for (const module of this.workspace.current.modules) {
+      const card = this.views.get(module.id)?.card;
+      if (!card) continue;
+      if (module.floating && this.workspace.maximized !== module.id) this.applyBox(card, floatingBox(module.rect, area));
+      else this.applyBox(card, { top: null, left: null, width: null, height: null });
+    }
+  }
+
+  area() { return { width: this.root.clientWidth, height: this.root.clientHeight }; }
+  applyBox(card, box) {
+    for (const key of ['left', 'top', 'width', 'height']) card.style[key] = box[key] === null ? '' : box[key] + 'px';
+  }
+
+  paint() {
+    if (document.hidden) return;
+    const now = performance.now();
+    const frame = sourceFrame(this.provider.sample(now));
+    if (frame.status !== this.frame.status) {
+      this.frozen.clear();
+      for (const view of this.views.values()) {
+        view.card.classList.remove('frozen');
+        view.state.hidden = true;
+        view.dirty = true;
+      }
+    }
+    this.frame = frame;
+    this.onFrame(frame);
+    const max = this.workspace.maximized;
+    for (const module of this.workspace.current.modules) {
+      const view = this.views.get(module.id);
+      if (!view?.visible || (max && module.id !== max)) continue;
+      const frozen = this.frozen.get(module.id);
+      const displayed = frozen?.frame ?? frame;
+      const scrolling = !frozen && module.type === 'spectrogram' && module.config.analysis.mode !== 'radial' && displayed.history?.length > 0;
+      if (!view.dirty && displayed === view.frame && !scrolling) continue;
+      view.frame = displayed;
+      view.dirty = false;
+      if (module.type === 'spectrogram') {
+        view.unit.textContent = this.unit(module) + (displayed.status === 'real' ? ' · dBFS/Hz' : '');
+      }
+      if (view.meter) this.paintMeter(view.meter, module, displayed);
+      else if (module.type === 'history') view.unit.textContent = displayed.status === 'demo' ? 'Tiempo · dB relativos' : 'Tiempo · SPL';
+      if (!view.meter) {
+        drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
+        view.note.textContent = displayed.status === 'demo' ? 'Demo' :
+          displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback && displayed.feedback?.length
+            ? 'Posible feedback' : '';
+      }
+    }
+    if (this.provider !== noSignal) this.schedule();
+  }
+
+  unit(module) {
+    const mode = module.config.analysis.mode;
+    if (module.type === 'spectrogram') {
+      if (mode === 'radial') return 'Hz angular · Actual al exterior';
+      if (mode === 'difference') return 'Hz · Diferencia ±12 dB';
+      if (mode === 'feedback') return 'Hz · Intensidad sintética';
+      return mode === 'horizontal' ? 'Tiempo · Frecuencia ↑' : 'Hz · Tiempo ↓';
+    }
+    if (module.type === 'diagnostics') return { stability: 'Hz · Desviación estándar (dB)', balance: 'Graves · Medios · Agudos', drift: 'Hz · Δ dB respecto al inicio' }[mode];
+    if (module.type === 'persistence' && mode === 'density') return 'Hz · Ocupación por nivel';
+    return ({ rta: 'Hz · dBFS', target: 'Hz · dB relativos', persistence: 'Hz · dBFS', waterfall: 'Hz · dBFS',
+      history: 'Tiempo · SPL' })[module.type];
+  }
+
+  paintMeter(visual, module, frame) {
+    const { metric, lower, upper, integration } = module.config.analysis;
+    const { appearance } = module.config;
+    const reading = meterReading(frame, metric, integration);
+    const demo = frame.status === 'demo';
+    const relative = demo ? Math.round(demoMeterLevel(Math.floor(frame.timeMs / 100) / 10, metric)) : null;
+    const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, reading, relative]);
+    if (key === visual.key) return;
+    visual.key = key;
+    const min = reading?.unit === 'dBFS' ? -90 : lower;
+    const max = reading?.unit === 'dBFS' ? 0 : upper;
+    visual.value.replaceChildren(reading ? reading.value.toFixed(1) : '—');
+    if (reading) visual.value.append(element('span', 'meter-unit', ' ' + reading.unit));
+    visual.meta.textContent = !reading
+      ? (frame.status === 'invalid' ? frameLabels.invalid :
+        frame.calibration?.status === 'valid' ? 'Sin datos SPL' : 'Sin calibración SPL')
+      : [metric, metrics[metric].integration ? (integration === 'session' ? 'Sesión' : integration + ' s') : metrics[metric].time,
+        reading.warming ? 'Integración parcial' : null].filter(Boolean).join(' · ');
+    visual.bar.style.width = demo ? (relative + 35) * 4 + '%' :
+      reading ? clamp((reading.value - min) / (max - min), 0, 1) * 100 + '%' : '0%';
+    visual.demo.hidden = !demo;
+    visual.demo.textContent = demo ? 'Demo · ' + relative + ' dB rel.' : '';
+    visual.track.style.height = Math.ceil(appearance.line * 1.8) + 'px';
+    visual.bar.style.background = cssGradient(appearance);
+    visual.bar.style.opacity = String(appearance.fill);
+    if (appearance.grid) visual.limits.replaceChildren(element('span', '', String(min)), element('span', '', String(max)));
+    else visual.limits.textContent = '';
+  }
+
+  startDrag(event, id, kind) {
+    const module = this.workspace.find(id);
+    if (!this.workspace.editing || !module || this.workspace.maximized ||
+      !event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const card = this.views.get(id).card;
+    const origin = { x: event.clientX, y: event.clientY };
+    const area = this.area();
+    const box = floatingBox(module.rect, area);
+    const width = card.offsetWidth, height = card.offsetHeight;
+    const columns = this.columns();
+    const grid = this.workspace.layout(columns);
+    const dock = grid.get(id);
+    const rowUnit = (height + 8) / module.rows;
+    const columnUnit = (this.dock.clientWidth + 8) / columns;
+    const scrollTop = this.dock.scrollTop;
+    const changes = { box, dock, swap: null, moved: false };
+    card.classList.add('dragging');
+    const move = e => {
+      if (e.pointerId !== event.pointerId) return;
+      const dx = e.clientX - origin.x, dy = e.clientY - origin.y;
+      if (!changes.moved && Math.hypot(dx, dy) < 4) return;
+      changes.moved = true;
+      if (module.floating) {
+        changes.box = kind === 'move' ? { ...box, left: clamp(box.left + dx, 0, area.width - box.width),
+          top: clamp(box.top + dy, 0, area.height - box.height) } :
+          { ...box, width: clamp(box.width + dx, Math.min(140, box.width), area.width - box.left),
+            height: clamp(box.height + dy, Math.min(92, box.height), area.height - box.top) };
+        this.applyBox(card, changes.box);
+      } else if (kind === 'size') {
+        const span = clamp(dock.span + Math.round(dx / columnUnit), 1, columns - dock.column);
+        const rows = clamp(dock.rows + Math.round(dy / rowUnit), 2, 12);
+        const next = { ...dock, span, rows };
+        if (fitsDock(next, grid, columns, [id])) {
+          changes.dock = next;
+          this.applyDockBox(card, next);
+        }
+      } else {
+        const next = { ...dock,
+          column: clamp(dock.column + Math.round(dx / columnUnit), 0, columns - dock.span),
+          row: clamp(dock.row + Math.round((dy + this.dock.scrollTop - scrollTop) / rowUnit), 0, 2048),
+        };
+        card.style.transform = 'translate(' + clamp(dx, -width / 4, width / 4) + 'px,' + clamp(dy, -height / 4, height / 4) + 'px)';
+        card.style.pointerEvents = 'none';
+        const hovered = document.elementFromPoint(e.clientX, e.clientY)?.closest('.dock .module')?.dataset.module;
+        const other = grid.get(hovered);
+        changes.swap = hovered !== id && other?.span === dock.span && other.rows === dock.rows ? hovered : null;
+        changes.dock = changes.swap || fitsDock(next, grid, columns, [id]) ? next : dock;
+      }
+    };
+    const finish = e => {
+      if (e.pointerId !== event.pointerId) return;
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('lostpointercapture', finish);
+      target.removeEventListener('pointerup', finish);
+      target.removeEventListener('pointercancel', finish);
+      card.classList.remove('dragging');
+      card.style.pointerEvents = '';
+      card.style.transform = '';
+      if (e.type === 'pointerup' && this.workspace.editing && (changes.moved || module.floating)) {
+        if (module.floating) this.workspace.setBox(id, changes.box, area);
+        else if (kind === 'size') this.workspace.resizeDock(id, columns === 1 ? module.span : changes.dock.span, changes.dock.rows, columns);
+        else if (changes.swap) this.workspace.reorder(id, changes.swap, columns);
+        else this.workspace.moveDock(id, changes.dock.column, changes.dock.row, columns);
+      }
+      this.commit();
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', finish);
+    target.addEventListener('pointercancel', finish);
+    target.addEventListener('lostpointercapture', finish);
+  }
+}

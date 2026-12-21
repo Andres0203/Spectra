@@ -1,0 +1,12 @@
+import {Spectrum} from '../../src/dsp/spectra-fft.mjs';
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+const n=8192,fs=48000,s=new Spectrum(n,fs),tone=(f,a=1)=>Float64Array.from({length:n},(_,i)=>a*Math.sin(2*Math.PI*f*i/fs));
+const near=(a,b,t)=>assert.ok(Math.abs(a-b)<t,`${a} vs ${b}`);
+test('bin centered amplitude and RMS',()=>{let r=s.analyze(tone(171*fs/n));near(r.amplitude[171],1,1e-10);near(20*Math.log10(r.rms),-3.0103,1e-4);near(r.psd.reduce((a,b)=>a+b,0)*r.binHz,.5,1e-10)});
+for(const f of [40,1000,2510])test(`frequency ${f} Hz`,()=>near(s.analyze(tone(f)).dominantHz,f,.12));
+test('silence',()=>{let r=s.analyze(new Float64Array(n));assert.equal(r.dominantHz,null);assert.equal(r.rms,0);assert.ok(r.psd.every(v=>v===0))});
+test('clipping threshold',()=>{let x=new Float64Array(n);x[2]=1;x[3]=-1;assert.equal(s.analyze(x).clipped,2)});
+test('impulse flat interior PSD',()=>{let x=new Float64Array(n);x[n/2]=1;let r=s.analyze(x);near(r.psd[10],r.psd[2000],1e-15)});
+test('invalid PCM',()=>{let x=new Float64Array(n);x[2]=NaN;assert.throws(()=>s.analyze(x))});
+test('two tones',()=>{let x=tone(100*fs/n,.5),y=tone(104*fs/n,.25);let r=s.analyze(x.map((v,i)=>v+y[i]));near(r.amplitude[100],.5,1e-10);near(r.amplitude[104],.25,1e-10)});

@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PCMBridge } from '../src/capture/pcm-bridge.js';
+import { LiveAnalysis } from '../src/live/analysis.js';
+import { calibrationFor, inputProfile, sourceIdentity } from '../src/live/profiles.js';
+import { meterReading } from '../src/providers.js';
+
+const fs = 48000;
+const tone = (start, length, amplitude = .25) => Float32Array.from({ length },
+  (_, index) => amplitude * Math.sin(2 * Math.PI * 1000 * (start + index) / fs));
+
+test('channel transport handles discontinuity, overload and reuses the fixed transfer pool', () => {
+  const packets = [];
+  const port = { postMessage: value => packets.push(value) };
+  const bridge = new PCMBridge(port, 4, 1);
+  bridge.accept(100, new Float32Array([.1, .2]), 2);
+  bridge.accept(102, new Float32Array([.3, .4]), 2);
+  assert.equal(packets[0].start, 100);
+  assert.deepEqual(new Float32Array(packets[0].buffer), new Float32Array([.1, .2, .3, .4]));
+  bridge.accept(104, new Float32Array([.5, .6]), 2);
+  assert.equal(packets[1].reason, 'Análisis retrasado');
+  port.onmessage({ data: packets[0].buffer });
+  bridge.accept(106, new Float32Array([.7, .8]), 2);
+  bridge.accept(110, new Float32Array([.1, .3]), 2);
+  bridge.accept(112, new Float32Array([.5, .7]), 2);
+  assert.equal(packets[2].start, 110);
+  port.onmessage({ data: packets[2].buffer });
+  bridge.accept(114, new Float32Array([0, 1]), 2);
+  assert.equal(packets[3].reason, 'PCM inválido o saturación digital');
+});
+
+test('shared engine exposes matching RTA, spectrogram, meters, candidate and a labelled spectral example', () => {
+  const source = { sourceId: 'mic', gainId: 'gain', sampleRate: fs };
+  const analysis = new LiveAnalysis({ fs, source, sessionId: 'session-test' });
+  let frame;
+  for (let start = 0; start < fs * 3; start += 1024) {
+    frame = analysis.push(tone(start, 1024), start).frame ?? frame;
+  }
+  const freqs = analysis.engine.spectrogram.frequencies;
+  const peak = values => freqs[values.indexOf(Math.max(...values))];
+  assert.ok(Math.abs(peak(frame.spectrum) - 1000) < 30);
+  assert.ok(Math.abs(peak(frame.row) - 1000) < 30);
+  assert.ok(Math.abs(frame.meters.Z.leq - 20 * Math.log10(.25 / Math.sqrt(2))) < .05);
+  assert.equal(frame.meters.Z.rolling.find(item => item.seconds === 1).ready, true);
+  assert.ok(frame.feedback.some(item => Math.abs(item.hz - 1000) < 5));
+  const example = analysis.example(1000, 'non-feedback');
+  assert.equal(example.sessionId, 'session-test');
+  assert.equal(example.label, 'non-feedback');
+  assert.equal(example.db.length, example.frames * example.bins);
+  assert.equal(analysis.engine.dataset.examples.length, 0);
+  analysis.measure(94);
+  const interrupted = analysis.push(tone(150000, 1024), 150000);
+  assert.equal(interrupted.gap, true);
+  assert.equal(interrupted.frame, undefined);
+  assert.equal(analysis.example(1000, 'feedback'), null);
+  assert.equal(analysis.reference, null);
+});
+
+test('offset requires a clean second and displays calibrated units only for the matching chain', () => {
+  const settings = { deviceId: 'input', sampleRate: fs, channelCount: 2,
+    autoGainControl: false, echoCancellation: false, noiseSuppression: false };
+  const source = sourceIdentity({ contextHz: fs, track: { settings: { value: settings } } }, 'gain 4');
+  const live = new LiveAnalysis({ fs, source });
+  live.measure(94);
+  const { offset } = live.push(tone(0, fs), 0);
+  assert.ok(Math.abs(offset - (94 - 20 * Math.log10(.25 / Math.sqrt(2)))) < .001);
+  const estimated = inputProfile(source, { name: 'Reference', offset });
+  const calibrated = inputProfile(source, { name: 'Reference', offset,
+    checked: { evidence: 'Reference documented', metric: 'LZeq', lower: 80, upper: 110 } });
+  const configured = new LiveAnalysis({ fs, source, profile: calibrated });
+  const capture = configured.push(tone(0, fs), 0).frame;
+  const makeFrame = profile => ({ ...capture, status: 'real', calibration: calibrationFor(profile, source) });
+  assert.equal(meterReading(makeFrame(calibrated), 'LZeq', '1').unit, 'dB SPL validado');
+  assert.equal(meterReading(makeFrame(estimated), 'LZeq', '1').unit, 'dB SPL estimado');
+  assert.equal(meterReading(makeFrame(calibrated), 'LZeq', '60').warming, true);
+  assert.equal(meterReading(makeFrame(calibrated), 'LZeq', '60').unit, 'dB SPL estimado');
+  const changed = { ...source, gainId: 'changed physical gain' };
+  assert.equal(calibrationFor(calibrated, changed).status, 'unavailable');
+  const mismatched = new LiveAnalysis({ fs, source: changed, profile: calibrated });
+  assert.equal(meterReading({ ...mismatched.push(tone(0, fs), 0).frame, status: 'real',
+    calibration: calibrationFor(calibrated, changed) }, 'LZeq', '1').unit, 'dBFS');
+  assert.throws(() => inputProfile({ ...source, knownUnprocessed: false }, { name: 'Invalid', offset,
+    checked: calibrated.checked }));
+});
