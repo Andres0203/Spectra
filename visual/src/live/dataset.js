@@ -34,8 +34,9 @@ export class SpectralArchive {
       request.onsuccess = () => {
         if (request.result >= limit) return result(false);
         // Persist only the labelled spectral example, with no PCM or input-device identifier.
-        const { sessionId, label, frequencyHz, binHz, centerBin, frames, bins, times, db, analysis, quality } = example;
-        store.add({ sessionId, label, frequencyHz, binHz, centerBin, frames, bins, times, db, analysis, ...(quality ? { quality } : {}) });
+        const { sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis, quality, candidate } = example;
+        store.add({ sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis,
+          ...(quality ? { quality } : {}), ...(candidate ? { candidate } : {}) });
         result(true);
       };
     });

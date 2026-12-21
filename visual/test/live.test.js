@@ -58,6 +58,41 @@ test('shared engine exposes matching RTA, spectrogram, meters, candidate and a l
   assert.equal(analysis.reference, null);
 });
 
+test('early RTA candidates keep the first spectral example, even after the tone stops', () => {
+  const analysis = new LiveAnalysis({ fs, sessionId: 'early' });
+  const hop = analysis.engine.hop;
+  const onset = .5;
+  const frequency = 2510;
+  let event, first, alertLatency, end;
+  for (end = 0; end < 3 * fs; end += hop) {
+    const pcm = Float32Array.from({ length: hop }, (_, i) => {
+      const time = (end + i) / fs - onset;
+      return time < 0 || time >= .4 ? 0
+        : .01 * 10 ** (time / .4) * Math.sin(2 * Math.PI * frequency * time);
+    });
+    const { frame } = analysis.push(pcm, end);
+    const candidate = frame?.feedback.find(item => Math.abs(item.hz - frequency) < 2);
+    if (!event && candidate) {
+      assert.equal(candidate.status, 'rising');
+      alertLatency = (end + hop) / fs - onset;
+      event = candidate.event;
+      first = analysis.example(frequency, 'uncertain', event);
+    }
+  }
+  assert.ok(alertLatency > 0 && alertLatency < .4, alertLatency);
+  const later = analysis.example(frequency, 'feedback', event);
+  assert.equal(later.label, 'feedback');
+  assert.deepEqual(later.db, first.db);
+  assert.deepEqual(later.candidate, first.candidate);
+  assert.equal(later.candidate.detectorVersion, 2);
+  assert.ok(later.firstBin < later.centerBin && later.centerBin < later.firstBin + later.bins);
+  assert.ok(later.frames < analysis.engine.dataset.frames);
+  assert.ok(later.times[0] < 0 && later.times.at(-1) === 0);
+  assert.throws(() => analysis.example(frequency, 'feedback', { ...event, time: event.time + 1 }), /ya no está disponible/);
+  analysis.configure(4096);
+  assert.throws(() => analysis.example(frequency, 'feedback', event), /ya no está disponible/);
+});
+
 test('offset requires a clean second and displays calibrated units only for the matching chain', () => {
   const settings = { deviceId: 'input', sampleRate: fs, channelCount: 2,
     autoGainControl: false, echoCancellation: false, noiseSuppression: false };

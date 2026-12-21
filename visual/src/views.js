@@ -362,9 +362,11 @@ export class Views {
         view.note.classList.toggle('reference-needed', Boolean(reference));
         if (reference) view.canvas.setAttribute('aria-description', reference);
         else view.canvas.removeAttribute('aria-description');
-        view.note.textContent = reference || view.cache.rangeNote || (displayed.status === 'demo' ? 'Demo' :
-          displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback && displayed.feedback?.length
-            ? 'Posible feedback' : '');
+        const candidate = displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback
+          ? displayed.feedback?.[0] : null;
+        const feedbackNote = candidate && (candidate.status === 'high' ? 'Feedback · Riesgo alto' :
+          candidate.status === 'rising' ? 'Crecimiento tonal' : 'Posible feedback');
+        view.note.textContent = reference || view.cache.rangeNote || feedbackNote || (displayed.status === 'demo' ? 'Demo' : '');
       }
     }
   }

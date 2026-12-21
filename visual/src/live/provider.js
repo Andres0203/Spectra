@@ -399,9 +399,9 @@ export class LiveProvider {
 
   measure(reference, options) { return this.request('reference', { type: 'reference', reference, options }); }
 
-  async label(hz, label) {
+  async label(hz, label, event) {
     const id = crypto.randomUUID();
-    const example = await this.request(id, { type: 'example', id, hz, label });
+    const example = await this.request(id, { type: 'example', id, hz, label, event });
     if (!await this.archive.add(example)) throw new Error('Archivo lleno. Exporta y borra los ejemplos para continuar.');
   }
 }

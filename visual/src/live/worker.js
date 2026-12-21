@@ -81,7 +81,7 @@ self.onmessage = ({ data }) => {
         job.postMessage(snapshot, [snapshot.pcm.buffer, snapshot.recent.buffer]);
         break;
       }
-      case 'example': postMessage({ type: 'example', id: data.id, example: analysis.example(data.hz, data.label) }); break;
+      case 'example': postMessage({ type: 'example', id: data.id, example: analysis.example(data.hz, data.label, data.event) }); break;
     }
   } catch (error) {
     const message = error.message;

@@ -62,6 +62,7 @@ export class SpectraEngine {
    this.fftCount++;
    const candidates = this.detector.update(raw, time);
    this.dataset.push(raw, time, quality);
+   for (const candidate of candidates) candidate.event = this.dataset.remember(candidate, time);
    const display = this.gains ? { ...raw,
     amplitude: raw.amplitude.map((value, i) => value * this.gains[i]),
     psd: raw.psd.map((value, i) => value * this.gains[i] ** 2),

@@ -318,14 +318,30 @@ export class LivePanels {
       }).catch(error => { status.textContent = error.message; });
       const feedback = element('p', 'muted');
       feedback.setAttribute('role', 'status');
+      const frame = live.sample();
+      const choices = frame.status === 'real' ? (frame.feedback ?? []).filter(item => item.event) : [];
+      const descriptions = { rising: 'Crecimiento tonal', suspected: 'Posible feedback', high: 'Riesgo alto' };
+      const detail = element('p', 'muted', 'Introduce una frecuencia para guardar el espectro más reciente.');
       const hz = numeric('number', '', () => {}, { min: 20, max: 20000, step: .1 });
-      const candidates = select([['', 'Indicar frecuencia'], ...(live.sample().feedback ?? [])
-        .filter(() => live.sample().status === 'real').map(item => [item.hz.toFixed(1), item.hz.toFixed(1) + ' Hz · candidato'])],
-      '', value => { if (value) hz.value = value; });
+      const candidates = select([['', 'Indicar frecuencia'], ...choices.map(item => [
+        item.event.hz.toFixed(1), item.event.hz.toFixed(1) + ' Hz · ' + descriptions[item.status],
+      ])], '', value => {
+        if (value) hz.value = value;
+        const selected = choices[candidates.selectedIndex - 1];
+        const eq = selected?.recommendation;
+        detail.textContent = selected
+          ? 'Se guardará el espectro del primer aviso.' +
+            (eq ? ` EQ manual de prueba: ${eq.frequencyHz.toFixed(1)} Hz, ${eq.gainDb} dB. Q sin estimar.` : '')
+          : 'Introduce una frecuencia para guardar el espectro más reciente.';
+      });
+      hz.addEventListener('input', () => {
+        candidates.value = '';
+        candidates.onchange();
+      });
       const label = select([['', 'Elegir etiqueta manual'], ['feedback', 'Feedback confirmado'],
         ['non-feedback', 'Sin feedback'], ['uncertain', 'Incierto']], '', () => {});
-      body.append(status, element('p', 'muted', 'Mantén la captura estable durante al menos dos segundos antes de guardar.'),
-        field('Candidato RTA', candidates), field('Frecuencia del ejemplo (Hz)', hz), field('Etiqueta manual', label));
+      body.append(status, field('Candidato RTA', candidates),
+        field('Frecuencia del ejemplo (Hz)', hz), field('Etiqueta manual', label), detail);
       const save = button('Guardar ejemplo', async () => {
         if (!label.value || !hz.value || !hz.checkValidity()) {
           feedback.textContent = 'Indica una frecuencia y una etiqueta.';
@@ -333,13 +349,14 @@ export class LivePanels {
         }
         save.disabled = true;
         try {
-          await live.label(hz.valueAsNumber, label.value);
+          const selected = choices[candidates.selectedIndex - 1];
+          await live.label(hz.valueAsNumber, label.value, selected?.event);
           feedback.textContent = 'Ejemplo guardado.';
           await refresh();
         } catch (error) { feedback.textContent = error.message; }
         finally { save.disabled = false; }
       }, 'primary');
-      save.disabled = live.sample().status !== 'real' || Boolean(live.sample().digital);
+      save.disabled = frame.status !== 'real' || Boolean(frame.digital);
       body.append(save, feedback);
       dialogs.actions(body, [
         ['Volver', () => dialogs.settings()],

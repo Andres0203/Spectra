@@ -125,7 +125,11 @@ export class LiveAnalysis {
     return { gap, offset, referenceError, referenceQuality, frame: { spectrum, row, timeMs: latest.time * 1000, meters,
       bands: this.bandRequests ? undefined : this.bands, bandTraces: this.bandAnalysis.read(),
       inputSpectrum: { ...latest.quality, dcDelay: this.engine.dcDelay ?? 0, dc: latest.inputDc, subBassDbfs: 10 * Math.log10(latest.inputSubBassPower) },
-      feedback: latest.candidates.map(({ hz, level, status, score }) => ({ hz, level, strength: score / 100, severity: status === 'high' ? 'high' : 'warn' })),
+      feedback: latest.candidates.map(({ id, hz, level, status, score, event, recommendation }) => ({
+        id, hz, level, status, strength: score / 100, severity: status === 'high' ? 'high' : 'warn',
+        event: event && { id: event.id, hz: event.hz, time: event.time, segment: this.segment, sessionId: this.engine.sessionId },
+        recommendation,
+      })),
     } };
   }
 
@@ -145,14 +149,25 @@ export class LiveAnalysis {
 
   audit() { return summarizePcmAudit(this.auditSnapshot()); }
 
-  example(hz, label) {
+  example(hz, label, event) {
     if (this.source?.digital) return null;
-    const id = this.engine.capture({ hz });
-    if (id === null) return null;
     const { dataset } = this.engine;
-    dataset.label(id, label);
-    const example = dataset.examples.find(item => item.id === id);
-    dataset.remove(id);
+    let example;
+    if (event) {
+      if (event.sessionId === this.engine.sessionId && event.segment === this.segment) {
+        example = dataset.candidateExample(event, this.engine.sessionId, label);
+      }
+      if (!example) throw new Error('El espectro de ese aviso ya no está disponible.');
+    } else {
+      const id = this.engine.capture({ hz });
+      if (id === null) return null;
+      try {
+        dataset.label(id, label);
+        example = dataset.examples.find(item => item.id === id);
+      } finally {
+        dataset.remove(id);
+      }
+    }
     return { ...example, analysis: { input: 'capture', channel: 1, sampleRate: this.fs, fftSize: this.engine.n,
       hop: this.engine.hop, window: 'periodic-hann', dcRemoved: true, spectrum: 'uncompensated',
       segment: this.segment ?? 0, source: this.source?.identified ? 'identified-input' : 'unidentified-system-input' } };

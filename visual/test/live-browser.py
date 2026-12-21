@@ -115,7 +115,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
         choices = candidate.locator('option').evaluate_all('(items) => items.map(item => item.value).filter(Boolean)')
         assert any(abs(float(hz) - 1000) <= 6 for hz in choices), choices
         assert all(abs(float(hz) - 3000) > 20 for hz in choices), choices
-        page.get_by_label('Frecuencia del ejemplo').fill('1000')
+        candidate.select_option(next(hz for hz in choices if abs(float(hz) - 1000) <= 6))
+        expect(page.get_by_text('Se guardará el espectro del primer aviso.', exact=False)).to_be_visible()
         save_example = page.get_by_role('button', name='Guardar ejemplo', exact=True)
         page.wait_for_timeout(2200)
         save_example.click()
@@ -266,6 +267,9 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=dist)
             page.get_by_role('button', name='Exportar JSON', exact=True).click()
         record = json.loads(download.value.path().read_text())['examples'][0]
         assert record['label'] == 'non-feedback' and len(record['db']) == record['frames'] * record['bins']
+        assert record['candidate']['detectorVersion'] == 2
+        assert record['candidate']['hz'] == record['frequencyHz']
+        assert record['firstBin'] <= record['centerBin'] < record['firstBin'] + record['bins']
         assert not {'pcm', 'audio', 'deviceId'}.intersection(record)
         assert record['analysis']['fftSize'] == 8192 and record['analysis']['channel'] == 1
         assert record['analysis']['source'] == 'unidentified-system-input'
