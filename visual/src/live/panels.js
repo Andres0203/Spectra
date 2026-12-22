@@ -9,6 +9,79 @@ const powerText = value => levelText(10 * Math.log10(value));
 const amplitudeText = value => levelText(20 * Math.log10(Math.abs(value)));
 const reported = value => value === false ? 'desactivado' : value === true ? 'activo' : 'sin informar';
 
+function table(rows) {
+  const node = element('table', 'summary-table');
+  for (const [index, cells] of rows.entries()) {
+    const row = element('tr');
+    row.append(...cells.map(cell => element(index ? 'td' : 'th', '', cell)));
+    node.append(row);
+  }
+  return node;
+}
+
+function measurementSummary(live, frame, spectrum) {
+  const { offset, status, provenance } = frame.calibration ?? {};
+  const calibrated = Number.isFinite(offset);
+  const shift = calibrated ? offset : 0;
+  const number = value => Number.isFinite(value) ? (value + shift).toFixed(1) : '—';
+  const leq = (meter, seconds) => {
+    const item = meter.rolling.find(entry => Math.abs(entry.seconds - seconds) < .005);
+    return item ? number(item.level) + (item.ready ? '' : ' *') : '—';
+  };
+  const profile = provenance === 'apple-general' ? 'Apple General' : live.run?.profile?.name ?? 'sin perfil';
+  const evidence = live.run?.captureEvidence;
+  const processing = [['AGC', 'autoGainControl'], ['Eco', 'echoCancellation'], ['Ruido', 'noiseSuppression']]
+    .map(([label, key]) => label + ': ' + reported(evidence?.requested?.[key]) + ' → ' + reported(evidence?.reported?.[key]));
+  const { rateHz, gaps, invalidObservations, missingMessages } = live.diagnostics ?? {};
+  const lines = [
+    new Date().toLocaleString('es-ES') + ' · ' + (live.run?.source?.routeLabel || 'Ruta de audio del sistema') +
+      ' · ganancia: ' + (live.inputs.gain || 'sin identificar'),
+    rateHz + ' Hz · FFT ' + frame.fftSize + ' · discontinuidades ' + gaps + ' · inválidas ' + invalidObservations +
+      ' · reportes perdidos ' + missingMessages,
+    frame.digital ? 'Señal de prueba digital: ' + frame.digital : 'Solicitado → reportado · ' + processing.join(' · '),
+    'Perfil: ' + profile + ' · ' + (calibrated ? 'offset ' + offset.toFixed(2) + ' dB · SPL ' +
+      (status === 'valid' ? 'con verificación registrada' : 'estimado') : 'sin offset'),
+  ];
+  const references = (live.references ?? []).map((item, index) => (index + 1) + ') ' + item.offset.toFixed(2) +
+    ' dB · ref. ' + item.referenceDb.toFixed(1) + ' ' + item.weighting);
+  const unit = calibrated ? 'dB (dBFS + offset)' : 'dBFS';
+  return [
+    ...lines.map(line => element('p', 'summary-line', line)),
+    element('h3', '', 'Niveles · ' + unit),
+    table([['', 'Fast', 'Slow', 'Leq 10 s', 'Leq 30 s', 'Pico'],
+      ...['A', 'C', 'Z'].map(key => {
+        const meter = frame.meters[key];
+        return ['L' + key, number(meter.fast), number(meter.slow), leq(meter, 10), leq(meter, 30), number(meter.peak)];
+      })]),
+    element('p', 'muted', '* Integración todavía incompleta. Pico: máximo desde el inicio de la captura.'),
+    element('h3', '', 'Bandas de 1/3 de octava · ' + unit + ' · media de ' + spectrum.seconds.toFixed(0) + ' s' +
+      (spectrum.curveApplied ? ' · con curva de corrección' : '')),
+    bandList(spectrum.bands, number),
+    element('p', 'muted', 'Las bandas de 20 Hz y 20 kHz están recortadas al rango de análisis.'),
+    element('h3', '', 'Referencias medidas en esta sesión'),
+    element('p', 'summary-line', references.join('  |  ') || 'Ninguna'),
+  ];
+}
+
+// ISO 266 nominal labels, so bands line up with other analysers.
+const nominalHz = [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000,
+  1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
+function nominalLabel(hz) {
+  const value = nominalHz.reduce((best, item) => Math.abs(Math.log(item / hz)) < Math.abs(Math.log(best / hz)) ? item : best);
+  return value < 1000 ? String(value).replace('.', ',') + ' Hz' : String(value / 1000).replace('.', ',') + ' kHz';
+}
+
+function bandList(bands, number) {
+  const list = element('div', 'summary-bands');
+  for (const { hz, dbfs } of bands) {
+    const cell = element('div');
+    cell.append(element('span', 'muted', nominalLabel(hz)),
+      element('strong', '', number(dbfs)));
+    list.append(cell);
+  }
+  return list;
+}
+
 function textInput(value, placeholder = '') {
   return Object.assign(element('input'), { value, placeholder, maxLength: 100 });
 }
@@ -19,6 +92,29 @@ const noticeTime = event => event.time.toLocaleString('es-ES', { maximumFraction
 
 export class LivePanels {
   constructor(dialogs, live) { Object.assign(this, { dialogs, live }); }
+
+  // Static page meant to be screenshotted: every figure is taken at one instant.
+  summary() {
+    const { live, dialogs } = this;
+    dialogs.show('Resumen de medición', body => {
+      dialogs.dialog.classList.add('summary-dialog');
+      const status = element('p', 'muted', 'Leyendo la captura…');
+      status.setAttribute('role', 'status');
+      body.append(status);
+      const render = async () => {
+        try {
+          const spectrum = await live.summary();
+          if (!status.isConnected) return;
+          body.replaceChildren(...measurementSummary(live, live.sample(), spectrum));
+          dialogs.actions(body, [['Volver', () => dialogs.settings()], ['Actualizar', () => this.summary(), false, 'primary']]);
+        } catch (error) {
+          status.textContent = error.message + ' Inicia una captura y vuelve a abrir el resumen.';
+          dialogs.actions(body, [['Volver', () => dialogs.settings()]]);
+        }
+      };
+      void render();
+    });
+  }
 
   input() {
     const { live, dialogs } = this;

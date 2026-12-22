@@ -144,3 +144,16 @@ test('visual sensitivity moves only the scale; labels keep real levels', () => {
   assert.deepEqual(levelTicks(-90 + shift, 0 + shift), [-105, -90, -75, -60, -45, -30]);
   assert.deepEqual(levelTicks(-90, 0), [-90, -75, -60, -45, -30, -15, 0]);
 });
+
+test('summary averages third-octave energy over at most 30 s and resets on invalidation', () => {
+  const tone = (i, rate) => .1 * Math.SQRT2 * Math.sin(2 * Math.PI * 1000 * i / rate);
+  const analysis = run(tone, 35);
+  const { seconds, bands, curveApplied } = analysis.summary();
+  assert.ok(seconds > 29.9 && seconds < 30.1, seconds);
+  assert.equal(curveApplied, false);
+  const strongest = bands.reduce((a, b) => b.dbfs > a.dbfs ? b : a);
+  assert.ok(Math.abs(strongest.hz / 1000 - 1) < .03);
+  assert.ok(Math.abs(strongest.dbfs + 20) < .1);
+  analysis.invalidate();
+  assert.throws(() => analysis.summary(), /espectro/);
+});

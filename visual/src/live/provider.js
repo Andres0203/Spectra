@@ -374,7 +374,12 @@ export class LiveProvider {
       case 'audit':
         this.resolve(data.id, data.result, data.message);
         break;
+      case 'summary':
+        this.resolve(data.id, data.result, data.message);
+        break;
       case 'offset':
+        if (data.referenceQuality) this.references = [...this.references ?? [], data.referenceQuality].slice(-10);
+      // falls through
       case 'reference-error':
         this.resolve('reference', data.referenceQuality ?? data.offset, data.message);
         break;
@@ -404,6 +409,11 @@ export class LiveProvider {
       this.pending.set(id, { resolve, reject, timer });
       this.run.worker.postMessage(data);
     });
+  }
+
+  summary() {
+    const id = crypto.randomUUID();
+    return this.request(id, { type: 'summary', id });
   }
 
   audit() {

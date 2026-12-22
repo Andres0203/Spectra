@@ -28,6 +28,7 @@ export class Dialogs {
     close.setAttribute('aria-label', 'Cerrar');
     header.append(heading, close);
     const body = element('div', 'dialog-body');
+    this.dialog.classList.remove('summary-dialog');
     this.dialog.replaceChildren(header, body);
     render(body);
     if (!this.dialog.open) this.dialog.showModal();
@@ -450,7 +451,7 @@ export class Dialogs {
       })), field('Ocultar cabecera en Live', checkbox(data.autoHide, enabled => {
         data.autoHide = enabled; this.commit();
       })));
-      this.actions(body, [['Calibración SPL', () => this.calibration()],
+      this.actions(body, [['Resumen de medición', () => this.livePanels.summary()], ['Calibración SPL', () => this.calibration()],
         ['Entrada de audio', () => this.livePanels.input()], ['Ejemplos espectrales', () => this.livePanels.dataset()]]);
     });
   }

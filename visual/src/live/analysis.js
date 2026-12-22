@@ -8,6 +8,7 @@ import { estimateOffset, measureReference } from '../dsp/spectra-calibration.mjs
 export const integrationWindows = [1, 10, 30, 60, 300, 900];
 export const fftSizes = [2048, 4096, 8192, 16384];
 const floorMagnitude = 1e-6;
+const summarySeconds = 30;
 
 export class LiveAnalysis {
   constructor({ fs, source, profile, sessionId, fftSize = 8192, bandRequests }) {
@@ -42,6 +43,7 @@ export class LiveAnalysis {
     this.engine.rta = {
       reset: () => {
         this.spectrum = this.bands = null;
+        this.thirds = [];
         rta.reset();
         bandAnalysis.reset();
         for (const band of otherBands) band.reset();
@@ -50,6 +52,8 @@ export class LiveAnalysis {
         this.spectrum = spectrum;
         const third = rta.update(spectrum, seconds);
         bandAnalysis.push(spectrum, seconds, third);
+        this.thirds.push({ seconds, power: third.map(band => band.power) });
+        if (this.thirds.length > Math.ceil(summarySeconds / seconds)) this.thirds.shift();
         this.bands = { 3: third };
         for (const [index, band] of otherBands.entries()) {
           this.bands[[6, 12][index]] = band.update(spectrum, seconds);
@@ -57,6 +61,7 @@ export class LiveAnalysis {
         return third;
       },
     };
+    this.thirds = [];
     this.expected ??= null;
     return true;
   }
@@ -72,6 +77,17 @@ export class LiveAnalysis {
   setBands(requests) {
     this.bandRequests = requests;
     this.bandAnalysis.subscribe(requests);
+  }
+
+  // Energy average of the third-octave bands over the most recent frames.
+  summary() {
+    if (!this.thirds.length) throw new Error('Todavía no hay espectro válido.');
+    const { engine, thirds } = this;
+    const total = thirds.reduce((sum, item) => sum + item.seconds, 0);
+    return { seconds: total, curveApplied: Boolean(engine.gains), bands: engine.latest.rta.map(({ hz }, i) => {
+      const power = thirds.reduce((sum, item) => sum + item.power[i] * item.seconds, 0) / total;
+      return { hz, dbfs: power > 0 ? 10 * Math.log10(power) : -Infinity };
+    }) };
   }
 
   cancelReference() { this.reference = null; }

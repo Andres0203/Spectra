@@ -60,6 +60,7 @@ self.onmessage = ({ data }) => {
         input.onmessage = receive;
         break;
       case 'band-requests': analysis.setBands(data.requests); break;
+      case 'summary': postMessage({ type: 'summary', id: data.id, result: analysis.summary() }); break;
       case 'display-ack': displayReady = true; display(); break;
       case 'resolution':
         if (analysis.configure(data.fftSize)) ready();
@@ -90,6 +91,7 @@ self.onmessage = ({ data }) => {
     const message = error.message;
     if (data.type === 'init') postMessage({ type: 'fatal', message });
     else if (data.type === 'reference') postMessage({ type: 'reference-error', message });
+    else if (data.type === 'summary') postMessage({ type: 'summary', id: data.id, message });
     else if (data.type === 'audit') postMessage({ type: 'audit', id: data.id, message });
     else if (data.type === 'example') postMessage({ type: 'example', id: data.id, message });
     else fail(error);
