@@ -3,7 +3,7 @@ import { targetCurveFor, targetPresets } from './target-presets.js';
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
 import { cssGradient, paletteStops } from './gradient.js';
-import { defaultAppearance, metrics, registry } from './registry.js';
+import { defaultAppearance, feedbackHolds, meterSizes, metrics, registry } from './registry.js';
 import { presets } from './workspace.js';
 import { button, checkbox, decimalWheel, element, field, icon, numeric, select } from './ui.js';
 
@@ -283,6 +283,11 @@ export class Dialogs {
     }
     if (module.type === 'rta') {
       body.append(field('Marcadores de posible feedback', checkbox(analysis.feedback, feedback => update({ feedback }))),
+        field('Duración de los avisos (s)', select(feedbackHolds, analysis.feedbackHold,
+          feedbackHold => update({ feedbackHold }))),
+        field('Curva objetivo (gris)', select([['Off', 'Sin curva'], ...targetPresets.map(name => [name, name])],
+          analysis.targetPreset, targetPreset => { update({ targetPreset }); this.module(module.id, 'Analysis'); })),
+        element('p', 'muted', 'La curva del RTA es relativa al ruido rosa y se ajusta sola al nivel medido; no indica un SPL objetivo.'),
         field('Resolución FFT compartida (muestras)', select(['2048', '4096', '8192', '16384'], String(this.live.inputs.fftSize ?? 8192),
           resolution => {
             try { this.live.setResolution(Number(resolution)); }
@@ -292,6 +297,20 @@ export class Dialogs {
           interpolation => update({ interpolation }))),
         field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
         element('p', 'muted', 'El suavizado fraccional actúa en pico/bin y densidad. Los marcadores usan la resolución completa de la FFT.'));
+      if (analysis.targetPreset === 'Custom') {
+        const curve = Object.assign(element('textarea'), { rows: 4, maxLength: 16000, value: analysis.targetCurve,
+          placeholder: 'Frecuencia en Hz y nivel en dB' });
+        const status = element('p', 'muted');
+        status.setAttribute('role', 'status');
+        body.append(field('Puntos de la curva', curve), status);
+        this.actions(body, [['Guardar curva', () => {
+          try {
+            parseCurve(curve.value);
+            update({ targetCurve: curve.value });
+            status.textContent = 'Curva guardada.';
+          } catch { status.textContent = 'Introduce al menos dos frecuencias distintas con niveles válidos.'; }
+        }]]);
+      }
       if (analysis.feedback) this.actions(body, [['Avisos recientes', () => this.livePanels.recentFeedback()],
         ['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
@@ -332,6 +351,8 @@ export class Dialogs {
       body.append(field('Métrica', select(Object.keys(metrics), analysis.metric, value => {
         update({ metric: value }); this.module(module.id, 'Analysis');
       })), field('Ponderación frecuencial', element('strong', '', metric.weighting)));
+      if (module.type === 'meter') body.append(field('Tamaño de la cifra', select(meterSizes, analysis.textSize,
+        textSize => update({ textSize }))));
       if (metric.time) body.append(field('Respuesta temporal', element('strong', '', metric.time)));
       if (metric.integration) body.append(field('Integración', select([
         ['1', '1 s'], ['10', '10 s'], ['30', '30 s'], ['60', '1 min'], ['300', '5 min'], ['900', '15 min'], ['session', 'Sesión'],

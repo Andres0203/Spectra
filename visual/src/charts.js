@@ -1,7 +1,7 @@
 import { displayShift, representation, spectralSeries, spectrumUnit } from './spectral-display.js';
 import { balanceLevels, diagnosticRange, diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } from './variants.js';
 import { clamp, canvasGradient } from './gradient.js';
-import { graphReference, levelHistory, targetTraces } from './graph-data.js';
+import { graphReference, holdFeedback, levelHistory, targetOverlay, targetTraces } from './graph-data.js';
 import { frameLabels } from './providers.js';
 import { displaySpectrum, traceSpectrum } from './spectrum.js';
 import { drawSpectrogram } from './spectrogram.js';
@@ -46,7 +46,7 @@ function markers(ctx, items, box, y, alpha) {
   if (!alpha) return placed;
   ctx.globalAlpha = alpha;
   ctx.font = '10px "DM Mono", monospace';
-  for (const { hz, level, severity, event } of items) {
+  for (const { hz, level, severity, event, held } of items) {
     const x = box.x + logPosition(hz) * box.w;
     if (!Number.isFinite(x) || x < box.x || x > box.x + box.w) continue;
     const label = frequencyLabel(hz) + ' Hz';
@@ -58,6 +58,9 @@ function markers(ctx, items, box, y, alpha) {
     if (top + 18 > box.y + box.h) continue;
     placed.push({ top, left, right: left + width, event });
     const color = severityColors[severity] ?? severityColors.warn;
+    // A held warning is dashed and dimmed: the tone is no longer detected.
+    ctx.globalAlpha = held ? alpha * .65 : alpha;
+    ctx.setLineDash(held ? [3, 3] : []);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -72,6 +75,8 @@ function markers(ctx, items, box, y, alpha) {
     ctx.textAlign = 'left';
     ctx.fillText(label, left + 6, top + 12);
   }
+  ctx.globalAlpha = 1;
+  ctx.setLineDash([]);
   ctx.globalAlpha = 1;
   return placed;
 }
@@ -113,6 +118,7 @@ export function chartBox(width, height) {
 
 export function drawChart(canvas, module, frame, theme, cache, now) {
   cache.feedbackTargets = [];
+  cache.feedbackShown = [];
   const prepared = prepare(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
@@ -302,8 +308,20 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       ctx.stroke();
       ctx.globalAlpha = 1;
     } else cache.peak = null;
+    const overlay = analysis.targetPreset && analysis.targetPreset !== 'Off'
+      ? targetOverlay(frame, analysis, series, cache.overlay ??= {}) : null;
+    if (overlay) {
+      ctx.save();
+      ctx.strokeStyle = '#a7b0b8';
+      ctx.globalAlpha = .55;
+      ctx.lineWidth = Math.max(4, appearance.line * 3);
+      polyline(ctx, overlay, plotX, spectrumY);
+      ctx.stroke();
+      ctx.restore();
+    }
     if (analysis.feedback) {
-      const candidates = (frame.feedback ?? []).map(item => {
+      cache.feedbackShown = holdFeedback(cache.hold ??= {}, frame, Number(analysis.feedbackHold));
+      const candidates = cache.feedbackShown.map(item => {
         const bin = Math.round(logPosition(item.hz) * (frame.frequencies.length - 1));
         const level = bandLevel?.(item.hz) ?? trace?.[bin];
         return { ...item, level: Number.isFinite(level) ? level : lower };

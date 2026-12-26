@@ -124,3 +124,10 @@ Perfiles por unidad: fuente/ruta, patrón si accesible, orientación, montaje, O
 ## Evidencia 03.2 — motor de medición SPL (2026-12-21)
 
 Sintética, no metrológica. Ponderación A/C: la bilineal del polo doble de 12 194 Hz infraleía 1,2 dB a 10 kHz y 6,5 dB a 16 kHz (48 kHz); sustituida por una sección de segundo orden ajustada en magnitud. Desviación frente al prototipo analógico ≤0,17 dB de 10 Hz a 16 kHz (48 kHz), ≤0,27 dB (44,1 kHz), 0,77 dB a 20 kHz; frente a IEC 61672-1 tabla 3 <0,2 dB hasta 16 kHz. Efecto en ruido rosa +0,23 dB LA, blanco +0,94 dB. Fast/Slow exponenciales: caída 34,7/4,34 dB/s ±0,05. Offset aplicado una vez: dB SPL = dBFS RMS + offset (seno a plena escala = −3,01 dBFS). LZ conserva DC/infrasonidos; A/C los rechazan. Sin certificación IEC 61672. Pendiente físico: comparación con Smaart con calibrador, ganancia WebKit frente a modo measurement nativo.
+
+## Evidencia 03.3 — ajustes tras prueba en show
+
+- Medidor: tamaño de cifra Normal, Grande o Máxima (la máxima oculta barra y límites).
+- Feedback: los avisos permanecen 3, 8 (por defecto), 15 o 30 s tras desaparecer el tono, discontinuos y atenuados. Solo presentación: detector, historial y dataset no cambian.
+- RTA: curva objetivo gris translúcida, opcional. Es relativa al ruido rosa y se alinea al nivel medido; no indica SPL.
+- Verificado con pruebas unitarias y Chromium (señal digital). Pendiente en iPad y en show.

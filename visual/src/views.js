@@ -391,8 +391,9 @@ export class Views {
         if (reference) view.canvas.setAttribute('aria-description', reference);
         else view.canvas.removeAttribute('aria-description');
         const candidate = displayed.status === 'real' && module.type === 'rta' && module.config.analysis.feedback
-          ? displayed.feedback?.[0] : null;
-        const feedbackNote = candidate && (candidate.status === 'high' ? 'Feedback · Riesgo alto' :
+          ? view.cache.feedbackShown[0] : null;
+        const feedbackNote = candidate && (candidate.held ? 'Aviso reciente · ' + Math.round(candidate.hz) + ' Hz' :
+          candidate.status === 'high' ? 'Feedback · Riesgo alto' :
           candidate.status === 'rising' ? 'Crecimiento tonal' : 'Posible feedback');
         view.note.textContent = reference || view.cache.rangeNote || feedbackNote || (displayed.status === 'demo' ? 'Demo' : '');
       }
@@ -467,6 +468,7 @@ export class Views {
     const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, frame.calibration?.provenance, reading, relative]);
     if (key === visual.key) return;
     visual.key = key;
+    visual.value.parentElement.dataset.size = module.config.analysis.textSize;
     const min = reading?.unit === 'dBFS' ? -90 : lower;
     const max = reading?.unit === 'dBFS' ? 0 : upper;
     visual.value.replaceChildren(reading ? reading.value.toFixed(1) : '—');

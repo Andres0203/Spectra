@@ -5,6 +5,8 @@ import { octaveSmoothing } from './spectrum.js';
 import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { number, normalizeStops, paletteStops, palettes } from './gradient.js';
 
+export const feedbackHolds = ['3', '8', '15', '30'];
+export const meterSizes = [['normal', 'Normal'], ['large', 'Grande'], ['max', 'Máxima (llena el panel)']];
 export const metrics = {
   LAeq: { weighting: 'A', integration: true },
   LCeq: { weighting: 'C', integration: true },
@@ -22,13 +24,13 @@ export const metrics = {
 };
 
 export const registry = {
-  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false } },
+  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false, feedbackHold: '8', targetPreset: 'Off', targetCurve: '' } },
   target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '', targetPreset: 'Custom', smoothing: 'Off', smoothTarget: false, averageSeconds: 1, signalFloor: -78 } },
   spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { smoothing: 'Off', seconds: '30', floor: -112, ceiling: -42, threshold: -112, averageSeconds: 0, interpolation: 'smooth' } },
   persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
   diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
   waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas', smoothing: 'Off', averageSeconds: 0 } },
-  meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110 } },
+  meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110, textSize: 'normal' } },
   history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
 };
 
@@ -71,6 +73,8 @@ export function normalizeConfig(type, candidate, floating = false) {
   if (type === 'rta') {
     analysis.feedback = input.feedback === true;
     analysis.peakHold = input.peakHold === true;
+    analysis.feedbackHold = pick(input.feedbackHold, feedbackHolds, defaults.feedbackHold);
+    analysis.targetPreset = pick(input.targetPreset, ['Off', ...targetPresets], defaults.targetPreset);
     analysis.interpolation = pick(input.interpolation, ['curve', 'linear'], defaults.interpolation);
     analysis.resolution = pick(input.resolution, ['2048', '4096', '8192', '16384'], defaults.resolution);
     analysis.averaging = Math.round(number(input.averaging, defaults.averaging, 1, 32));
@@ -96,6 +100,8 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.smoothTarget = input.smoothTarget === true;
     analysis.signalFloor = number(input.signalFloor, defaults.signalFloor, -100, -25);
     analysis.tolerance = number(input.tolerance, defaults.tolerance, .5, 12);
+  }
+  if ('targetCurve' in defaults) {
     if (typeof input.targetCurve === 'string' && input.targetCurve.trim() && input.targetCurve.length <= 16000) {
       try { parseCurve(input.targetCurve); analysis.targetCurve = input.targetCurve.trim(); }
       catch { /* An invalid stored curve leaves the module waiting for a reference. */ }
@@ -112,6 +118,7 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.interpolation = pick(input.interpolation, ['smooth', 'nearest'], defaults.interpolation);
   }
   if (type === 'waterfall') analysis.style = pick(input.style, ['Malla', 'Capas', 'Superficie'], defaults.style);
+  if ('textSize' in defaults) analysis.textSize = pick(input.textSize, meterSizes.map(([key]) => key), defaults.textSize);
   if ('metric' in defaults) {
     analysis.metric = pick(input.metric, Object.keys(metrics), defaults.metric);
     analysis.integration = pick(input.integration, ['1', '10', '30', '60', '300', '900', 'session'], defaults.integration);

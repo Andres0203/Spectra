@@ -96,6 +96,55 @@ export function targetTraces(frame, curve, cache,
   return { reference, response: cache.response };
 }
 
+// On the RTA a target reads as FOH engineers expect it: relative to pink noise,
+// so "Flat" is level in fractional-octave bands and falls 3 dB/octave in
+// density and narrowband views. It is then moved to the measured level.
+export function targetOverlay(frame, analysis, series, cache) {
+  const curve = targetCurveFor(analysis.targetPreset, analysis.targetCurve);
+  const { frequencies, levels, kind } = series ?? {};
+  if (!curve || !frequencies || !levels) return null;
+  if (cache.curve !== curve || cache.grid !== frequencies || cache.kind !== kind || cache.epoch !== frame.epoch) {
+    const points = parseCurve(curve);
+    const low = points[0][0], high = points.at(-1)[0];
+    Object.assign(cache, { curve, grid: frequencies, kind, epoch: frame.epoch, level: null, time: null,
+      shape: Array.from(frequencies, hz => hz >= low && hz <= high
+        ? correctionAt(points, hz) - (kind === 'bands' ? 0 : 10 * Math.log10(hz / 1000)) : NaN) });
+  }
+  const { shape } = cache;
+  const inside = i => frequencies[i] >= 100 && frequencies[i] <= 10000 && Number.isFinite(levels[i]) && levels[i] > -110;
+  let peak = -Infinity;
+  for (let i = 0; i < shape.length; i++) if (inside(i)) peak = Math.max(peak, levels[i] - shape[i]);
+  const offsets = [];
+  for (let i = 0; i < shape.length; i++) {
+    const offset = levels[i] - shape[i];
+    if (inside(i) && offset >= peak - 35) offsets.push(offset);
+  }
+  if (offsets.length >= 8) {
+    offsets.sort((a, b) => a - b);
+    const median = offsets[Math.floor(offsets.length / 2)];
+    const elapsed = Math.max(0, frame.timeMs - (cache.time ?? frame.timeMs));
+    cache.level = cache.level == null ? median : cache.level + (median - cache.level) * -Math.expm1(-elapsed / 3000);
+    cache.time = frame.timeMs;
+  }
+  return cache.level == null ? null : shape.map(value => value + cache.level);
+}
+
+// Presentation only: a warning stays on screen for a while after its tone
+// stops. The detector, history and dataset still see the unheld candidates.
+export function holdFeedback(cache, frame, seconds) {
+  if (cache.epoch !== frame.epoch || cache.time > frame.timeMs) cache.items = [];
+  cache.epoch = frame.epoch;
+  cache.time = frame.timeMs;
+  const same = (a, b) => Math.abs(Math.log2(a.hz / b.hz)) < 1 / 24;
+  const previous = cache.items ?? [];
+  const active = (frame.feedback ?? []).map(item => ({ ...item,
+    event: item.event ?? previous.find(old => same(old, item))?.event, seen: frame.timeMs, held: false }));
+  const held = previous.filter(old => frame.timeMs - old.seen <= seconds * 1000 && !active.some(item => same(item, old)))
+    .map(old => ({ ...old, held: true }));
+  cache.items = [...active, ...held].slice(0, 5);
+  return cache.items;
+}
+
 export function levelHistory(frame, { metric, integration, seconds }) {
   const horizon = Number(seconds) * 1000;
   const start = frame.timeMs - horizon;
