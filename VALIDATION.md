@@ -139,3 +139,10 @@ Sintética, no metrológica. Ponderación A/C: la bilineal del polo doble de 12 
 - Tocar una gráfica de espectro muestra frecuencia y nivel en ese punto durante 5 s.
 - Unidades: los espectros son dBFS (pico/bin, /Hz o /banda); el offset SPL solo se aplica a los medidores.
 - Verificado en Chromium con micrófono simulado. Pendiente en iPad.
+
+## Evidencia 03.5 — correcciones tras uso en iPad
+
+- Tamaño de cifra: en medidores pequeños "Grande" salía menor que "Normal". Ahora la cifra se ajusta al ancho del panel con el decimal reducido (172 px: 39 → 55 → 67 px en Chromium).
+- La lectura de frecuencia existe solo mientras el dedo arrastra por la gráfica.
+- Curva objetivo del RTA: posición ±40 dB, banda de rango ±0–12 dB y opción de no seguir el nivel.
+- Verificado en Chromium con toque simulado. Pendiente en iPad.

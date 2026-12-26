@@ -24,7 +24,7 @@ export const metrics = {
 };
 
 export const registry = {
-  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false, feedbackHold: '8', targetPreset: 'Off', targetCurve: '' } },
+  rta: { title: 'RTA', icon: 'spectrum', span: 6, rows: 4, analysis: { feedback: false, smoothing: '1/24', interpolation: 'curve', averaging: 4, resolution: '8192', averageSeconds: .33, peakHold: false, feedbackHold: '8', targetPreset: 'Off', targetCurve: '', targetOffset: 0, targetRange: 3, targetFollow: true } },
   target: { title: 'Target Curve', icon: 'curve', span: 6, rows: 4, analysis: { tolerance: 3, targetCurve: '', targetPreset: 'Custom', smoothing: 'Off', smoothTarget: false, averageSeconds: 1, signalFloor: -78 } },
   spectrogram: { title: 'Spectrogram 2D', icon: 'water', span: 12, rows: 4, analysis: { smoothing: 'Off', seconds: '30', floor: -112, ceiling: -42, threshold: -112, averageSeconds: 0, interpolation: 'smooth' } },
   persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
@@ -75,6 +75,9 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.peakHold = input.peakHold === true;
     analysis.feedbackHold = pick(input.feedbackHold, feedbackHolds, defaults.feedbackHold);
     analysis.targetPreset = pick(input.targetPreset, ['Off', ...targetPresets], defaults.targetPreset);
+    analysis.targetOffset = number(input.targetOffset, defaults.targetOffset, -40, 40);
+    analysis.targetRange = number(input.targetRange, defaults.targetRange, 0, 12);
+    analysis.targetFollow = input.targetFollow !== false;
     analysis.interpolation = pick(input.interpolation, ['curve', 'linear'], defaults.interpolation);
     analysis.resolution = pick(input.resolution, ['2048', '4096', '8192', '16384'], defaults.resolution);
     analysis.averaging = Math.round(number(input.averaging, defaults.averaging, 1, 32));

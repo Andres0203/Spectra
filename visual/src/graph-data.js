@@ -119,14 +119,15 @@ export function targetOverlay(frame, analysis, series, cache) {
     const offset = levels[i] - shape[i];
     if (inside(i) && offset >= peak - 35) offsets.push(offset);
   }
-  if (offsets.length >= 8) {
+  // With follow off the curve stays where it first landed.
+  if (offsets.length >= 8 && (analysis.targetFollow !== false || cache.level == null)) {
     offsets.sort((a, b) => a - b);
     const median = offsets[Math.floor(offsets.length / 2)];
     const elapsed = Math.max(0, frame.timeMs - (cache.time ?? frame.timeMs));
     cache.level = cache.level == null ? median : cache.level + (median - cache.level) * -Math.expm1(-elapsed / 3000);
     cache.time = frame.timeMs;
   }
-  return cache.level == null ? null : shape.map(value => value + cache.level);
+  return cache.level == null ? null : shape.map(value => value + cache.level + (analysis.targetOffset ?? 0));
 }
 
 // Warnings the operator closed. Shared so every RTA hides the same one.

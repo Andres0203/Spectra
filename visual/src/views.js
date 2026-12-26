@@ -65,23 +65,29 @@ export class Views {
     this.schedule();
   }
 
-  // Touch or point at a graph to read it; the reading lingers after release.
+  // The reading exists only while the finger (or mouse button) drags the graph.
   probe(view) {
-    let timer;
+    let start = null;
     const redraw = () => { view.dirty = true; this.schedule(); };
-    const clear = () => { delete view.cache.probe; redraw(); };
-    const read = event => {
-      clearTimeout(timer);
+    const end = () => {
+      start = null;
+      if (!view.cache.probe) return;
+      delete view.cache.probe;
+      redraw();
+    };
+    view.canvas.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      try { view.canvas.setPointerCapture(event.pointerId); } catch { /* The pointer already ended. */ }
+    });
+    view.canvas.addEventListener('pointermove', event => {
+      if (start?.id !== event.pointerId) return;
+      if (!view.cache.probe && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
       const rect = view.canvas.getBoundingClientRect();
       view.cache.probe = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       redraw();
-    };
-    const release = () => { clearTimeout(timer); timer = setTimeout(clear, 5000); };
-    view.canvas.addEventListener('pointerdown', read);
-    view.canvas.addEventListener('pointermove', read);
-    view.canvas.addEventListener('pointerup', release);
-    view.canvas.addEventListener('pointercancel', release);
-    view.canvas.addEventListener('pointerleave', event => { if (event.pointerType === 'mouse') clear(); else release(); });
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) view.canvas.addEventListener(type, end);
   }
 
   create(module) {
@@ -389,6 +395,8 @@ export class Views {
         view.unit.textContent = 'Tiempo · ' + unit + (reading?.warming ? ' · Parcial' : '');
       }
       if (!view.meter) {
+        // A horizontal spectrogram has frequency on the vertical axis.
+        view.canvas.style.touchAction = module.type === 'spectrogram' && module.config.analysis.mode === 'horizontal' ? 'none' : '';
         drawChart(view.canvas, module, displayed, this.theme, view.cache, frozen?.at ?? now);
         if (view.feedbackTargets) this.updateFeedbackTargets(view, displayed);
         const reference = graphReference(module, displayed) ||
@@ -511,7 +519,12 @@ updateFeedbackClosers(view, frame) {
     visual.value.parentElement.dataset.size = module.config.analysis.textSize;
     const min = reading?.unit === 'dBFS' ? -90 : lower;
     const max = reading?.unit === 'dBFS' ? 0 : upper;
-    visual.value.replaceChildren(reading ? reading.value.toFixed(1) : '—');
+    const [whole, decimal] = reading ? reading.value.toFixed(1).split('.') : ['—'];
+    visual.value.replaceChildren(whole);
+    if (decimal) visual.value.append(element('span', 'meter-dec', '.' + decimal));
+    // Approximate width of the figure in em, so the large sizes can fill the panel.
+    const em = [...whole].reduce((sum, character) => sum + (character === '-' ? .4 : .6), .5);
+    visual.value.parentElement.style.setProperty('--em', em.toFixed(2));
     if (reading) visual.value.append(element('span', 'meter-unit', ' ' + reading.unit));
     visual.meta.textContent = !reading
       ? (frame.status === 'invalid' ? frameLabels.invalid :

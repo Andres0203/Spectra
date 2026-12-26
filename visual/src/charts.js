@@ -315,6 +315,17 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       ? targetOverlay(frame, analysis, series, cache.overlay ??= {}) : null;
     if (overlay) {
       ctx.save();
+      const range = Number(analysis.targetRange);
+      if (range > 0) {
+        ctx.fillStyle = '#a7b0b8';
+        ctx.globalAlpha = .16;
+        ctx.beginPath();
+        const inside = overlay.map((value, i) => [value, i]).filter(([value]) => Number.isFinite(value));
+        inside.forEach(([value, i]) => ctx.lineTo(plotX(i), spectrumY(value + range)));
+        inside.reverse().forEach(([value, i]) => ctx.lineTo(plotX(i), spectrumY(value - range)));
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.strokeStyle = '#a7b0b8';
       ctx.globalAlpha = .55;
       ctx.lineWidth = Math.max(4, appearance.line * 3);

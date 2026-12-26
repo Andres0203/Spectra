@@ -105,3 +105,15 @@ test('automatic labels never replace an operator label and are marked', async ()
   await archive.autoLabelNotice(event, spectrum);
   assert.equal(stored[0].label, 'feedback');
 });
+
+test('the RTA target can be moved and kept still', () => {
+  const frequencies = Array.from({ length: 31 }, (_, i) => 20 * 2 ** (i / 3));
+  const series = level => ({ kind: 'bands', frequencies, levels: frequencies.map(() => level) });
+  const base = { targetPreset: 'Flat', targetCurve: '' };
+  const cache = {};
+  const at = (timeMs, level, extra) => targetOverlay({ epoch: 1, timeMs }, { ...base, ...extra }, series(level), cache)[10];
+  assert.equal(at(0, -40), -40);
+  assert.equal(at(100, -40, { targetOffset: 6 }), -34);
+  assert.equal(at(9000, -20, { targetFollow: false }), -40);
+  assert.ok(at(18000, -20) > -23);
+});

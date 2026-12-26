@@ -287,16 +287,22 @@ export class Dialogs {
           feedbackHold => update({ feedbackHold }))),
         field('Curva objetivo (gris)', select([['Off', 'Sin curva'], ...targetPresets.map(name => [name, name])],
           analysis.targetPreset, targetPreset => { update({ targetPreset }); this.module(module.id, 'Analysis'); })),
-        element('p', 'muted', 'La curva del RTA es relativa al ruido rosa y se ajusta sola al nivel medido; no indica un SPL objetivo.'),
-        field('Resolución FFT compartida (muestras)', select(['2048', '4096', '8192', '16384'], String(this.live.inputs.fftSize ?? 8192),
-          resolution => {
-            try { this.live.setResolution(Number(resolution)); }
-            catch (error) { this.notify(error.message); }
-          })),
-        field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
-          interpolation => update({ interpolation }))),
-        field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
-        element('p', 'muted', 'El suavizado fraccional actúa en pico/bin y densidad. Los marcadores usan la resolución completa de la FFT.'));
+        element('p', 'muted', 'La curva del RTA es relativa al ruido rosa y se ajusta sola al nivel medido; no indica un SPL objetivo.'));
+      if (analysis.targetPreset !== 'Off') {
+        for (const [label, key, min, max, show] of [
+          ['Posición de la curva (dB)', 'targetOffset', -40, 40, value => (value > 0 ? '+' : '') + value + ' dB'],
+          ['Rango alrededor (± dB)', 'targetRange', 0, 12, value => '±' + value + ' dB'],
+        ]) {
+          const slider = numeric('range', analysis[key], value => update({ [key]: value }), { min, max, step: 1 });
+          const readout = element('output', '', show(analysis[key]));
+          const control = element('span', 'range-control');
+          slider.setAttribute('aria-label', label);
+          slider.oninput = () => { readout.textContent = show(Number(slider.value)); update({ [key]: Number(slider.value) }); };
+          control.append(slider, readout);
+          body.append(field(label, control));
+        }
+        body.append(field('La curva sigue el nivel', checkbox(analysis.targetFollow, targetFollow => update({ targetFollow }))));
+      }
       if (analysis.targetPreset === 'Custom') {
         const curve = Object.assign(element('textarea'), { rows: 4, maxLength: 16000, value: analysis.targetCurve,
           placeholder: 'Frecuencia en Hz y nivel en dB' });
@@ -311,6 +317,15 @@ export class Dialogs {
           } catch { status.textContent = 'Introduce al menos dos frecuencias distintas con niveles válidos.'; }
         }]]);
       }
+      body.append(field('Resolución FFT compartida (muestras)', select(['2048', '4096', '8192', '16384'], String(this.live.inputs.fftSize ?? 8192),
+          resolution => {
+            try { this.live.setResolution(Number(resolution)); }
+            catch (error) { this.notify(error.message); }
+          })),
+        field('Interpolación gráfica', select([['curve', 'Curva acotada'], ['linear', 'Lineal']], analysis.interpolation,
+          interpolation => update({ interpolation }))),
+        field('Retención de pico', checkbox(analysis.peakHold, peakHold => update({ peakHold }))),
+        element('p', 'muted', 'El suavizado fraccional actúa en pico/bin y densidad. Los marcadores usan la resolución completa de la FFT.'));
       if (analysis.feedback) this.actions(body, [['Avisos recientes', () => this.livePanels.recentFeedback()],
         ['Etiquetar espectro', () => this.livePanels.dataset()]]);
     }
