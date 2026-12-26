@@ -1,7 +1,7 @@
-import { displayShift, representation, spectralSeries, spectrumUnit } from './spectral-display.js';
+import { bandAt, displayShift, representation, spectralSeries, spectrumUnit } from './spectral-display.js';
 import { balanceLevels, diagnosticRange, diagnosticTrace, drawBalance, drawBands, drawDensity, demoHistory } from './variants.js';
 import { clamp, canvasGradient } from './gradient.js';
-import { graphReference, holdFeedback, levelHistory, targetOverlay, targetTraces } from './graph-data.js';
+import { feedbackKey, graphReference, holdFeedback, levelHistory, targetOverlay, targetTraces } from './graph-data.js';
 import { frameLabels } from './providers.js';
 import { displaySpectrum, traceSpectrum } from './spectrum.js';
 import { drawSpectrogram } from './spectrogram.js';
@@ -45,18 +45,18 @@ function markers(ctx, items, box, y, alpha) {
   const placed = [];
   if (!alpha) return placed;
   ctx.globalAlpha = alpha;
-  ctx.font = '10px "DM Mono", monospace';
+  ctx.font = '12px "DM Mono", monospace';
   for (const { hz, level, severity, event, held } of items) {
     const x = box.x + logPosition(hz) * box.w;
     if (!Number.isFinite(x) || x < box.x || x > box.x + box.w) continue;
-    const label = frequencyLabel(hz) + ' Hz';
+    const label = frequencyLabel(hz) + ' Hz' + (held ? '   ✕' : '');
     const width = ctx.measureText(label).width + 12;
     if (width > box.w) continue;
     const left = clamp(x < box.x + box.w / 2 ? x + 7 : x - width - 7, box.x, box.x + box.w - width);
     let top = box.y + 6;
     while (placed.some(rect => top < rect.top + 19 && top + 19 > rect.top && left < rect.right + 4 && left + width > rect.left - 4)) top += 20;
     if (top + 18 > box.y + box.h) continue;
-    placed.push({ top, left, right: left + width, event });
+    placed.push({ top, left, right: left + width, event, held, key: feedbackKey({ event, hz }) });
     const color = severityColors[severity] ?? severityColors.warn;
     // A held warning is dashed and dimmed: the tone is no longer detected.
     ctx.globalAlpha = held ? alpha * .65 : alpha;
@@ -119,6 +119,7 @@ export function chartBox(width, height) {
 export function drawChart(canvas, module, frame, theme, cache, now) {
   cache.feedbackTargets = [];
   cache.feedbackShown = [];
+  cache.feedbackExpired = [];
   const prepared = prepare(canvas);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
@@ -167,6 +168,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
   ctx.fillStyle = theme.plot;
   ctx.fillRect(x, y, w, h);
 
+  let probed = null;
   if (drawable && spectrogram) drawSpectrogram(ctx, box, frame, appearance, analysis, cache, now, theme);
   if (drawable && persistence && analysis.mode === 'density' && spectrumHistory?.length) {
     drawDensity(ctx, box, frame, series, appearance, analysis, cache, lower, upper);
@@ -241,6 +243,7 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     ctx.setLineDash([]);
     polyline(ctx, response, plotX, plotY);
     ctx.stroke();
+    probed = { rows: [['medido', response, 'dB'], ['objetivo', reference, 'dB']] };
   } else if ((waterfall || (persistence && analysis.mode !== 'density')) && spectrumHistory?.length) {
     const count = waterfall ? 24 : 32;
     const stride = Math.max(1, Math.floor((persistence ? Math.min(spectrumHistory.length, Math.ceil(Number(analysis.seconds) * 1000 / frame.historyStepMs)) : spectrumHistory.length) / count));
@@ -319,8 +322,11 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
       ctx.stroke();
       ctx.restore();
     }
+    probed = { rows: [['', bands ? series.levels : trace, demo ? 'dB relativos' : spectrumUnit(kind)],
+      ['objetivo', overlay, 'dB']] };
     if (analysis.feedback) {
       cache.feedbackShown = holdFeedback(cache.hold ??= {}, frame, Number(analysis.feedbackHold));
+      cache.feedbackExpired = cache.hold.expired;
       const candidates = cache.feedbackShown.map(item => {
         const bin = Math.round(logPosition(item.hz) * (frame.frequencies.length - 1));
         const level = bandLevel?.(item.hz) ?? trace?.[bin];
@@ -345,5 +351,70 @@ export function drawChart(canvas, module, frame, theme, cache, now) {
     }
     ctx.stroke();
   }
+  ctx.restore();
+  if (cache.probe && !balance && !spl) {
+    probed ??= diagnostic ? { rows: [['', diagnosticValues, 'dB']] } : { rows: [] };
+    if (waterfall || persistence) probed = { rows: [['', spectrumHistory?.at(-1) ?? series.levels, demo ? 'dB relativos' : spectrumUnit(kind)]] };
+    drawProbe(ctx, box, cache.probe, { frame, analysis, frequencies, bands, probed, cache, theme,
+      horizontal, radial, spectrogram, waterfall });
+  }
+}
+
+export const probeFrequency = hz => hz < 1000 ? Math.round(hz) + ' Hz' : (hz / 1000).toFixed(2) + ' kHz';
+
+function nearest(frequencies, hz) {
+  let best = 0;
+  for (let i = 1; i < frequencies.length; i++) {
+    if (Math.abs(Math.log(frequencies[i] / hz)) < Math.abs(Math.log(frequencies[best] / hz))) best = i;
+  }
+  return best;
+}
+
+// Reads the graph under the finger: the frequency there and the level drawn at it.
+function drawProbe(ctx, box, probe, view) {
+  const { x, y, w, h } = box;
+  const { frame, analysis, bands, probed, horizontal, radial, spectrogram, waterfall } = view;
+  let { frequencies, rows } = { frequencies: view.frequencies, rows: probed.rows };
+  const px = clamp(probe.x, x, x + w), py = clamp(probe.y, y, y + h);
+  let position = horizontal ? (y + h - py) / h : (px - x) / (waterfall ? w * .72 : w);
+  if (radial) position = (Math.atan2(px - (x + w / 2), (y + h / 2) - py) / (2 * Math.PI) + 1) % 1;
+  const hz = 20 * 1000 ** clamp(position, 0, 1);
+  let when = '';
+  if (spectrogram && !radial && analysis.mode !== 'feedback' && analysis.mode !== 'difference') {
+    const series = spectralSeries(frame, 'spectrogram', analysis, view.cache.series ??= {});
+    const ago = Number(analysis.seconds) * (horizontal ? (x + w - px) / w : (py - y) / h);
+    const row = series.history?.at(-1 - Math.round(ago * 1000 / (frame.historyStepMs ?? 1000 / 6)));
+    frequencies = series.frequencies;
+    rows = [['', row, frame.status === 'demo' ? 'dB relativos' : spectrumUnit(series.kind)]];
+    when = ' · -' + ago.toFixed(1) + ' s';
+  }
+  const seriesBands = spectrogram ? (view.cache.series?.key?.startsWith('bands') ? view.cache.bands : null) : bands;
+  const band = seriesBands ? bandAt(seriesBands, hz) : -1;
+  const index = band >= 0 ? band : frequencies ? nearest(frequencies, hz) : -1;
+  const lines = [probeFrequency(band >= 0 ? Math.sqrt(seriesBands[band].low * seriesBands[band].high) : hz) + when];
+  for (const [name, values, unit] of rows) {
+    const value = values?.[index];
+    if (Number.isFinite(value)) lines.push((name && name + ' ') + value.toFixed(1) + ' ' + unit);
+  }
+  ctx.save();
+  ctx.strokeStyle = view.theme.muted;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (radial) { ctx.moveTo(x + w / 2, y + h / 2); ctx.lineTo(px, py); }
+  else if (horizontal) { ctx.moveTo(x, py); ctx.lineTo(x + w, py); }
+  else { ctx.moveTo(px, y); ctx.lineTo(px, y + h); }
+  ctx.stroke();
+  ctx.font = '600 15px "DM Mono", monospace';
+  ctx.textAlign = 'left';
+  const width = Math.max(...lines.map(line => ctx.measureText(line).width)) + 18;
+  const height = lines.length * 20 + 10;
+  const left = clamp(px - width / 2, x, Math.max(x, x + w - width));
+  // Keep the reading away from the finger that is pointing.
+  const top = py - y > height + 40 ? y + 4 : Math.max(y, y + h - height - 4);
+  ctx.fillStyle = '#101820';
+  ctx.fillRect(left, top, width, height);
+  ctx.strokeRect(left, top, width, height);
+  ctx.fillStyle = '#f2f5f7';
+  lines.forEach((line, i) => ctx.fillText(line, left + 9, top + 20 + i * 20));
   ctx.restore();
 }

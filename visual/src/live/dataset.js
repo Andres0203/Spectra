@@ -1,5 +1,6 @@
 const schema = 'spectra-feedback-dataset-v1';
 const limit = 1024;
+const automaticLimit = 768;
 export const recentNoticeLimit = 32;
 const eventIndex = 'candidate-event';
 
@@ -9,14 +10,15 @@ export const noticeId = event => JSON.stringify(noticeKey(event));
 const storedEvent = example => ({ ...example.candidate,
   segment: example.analysis?.segment, sessionId: example.sessionId });
 
-function insertExample(store, result, example) {
+function insertExample(store, result, example, capacity = limit) {
   const request = store.count();
   request.onsuccess = () => {
-    if (request.result >= limit) return result(false);
+    if (request.result >= capacity) return result(false);
     // Keep the spectral crop and provenance without storing PCM or device identifiers.
-    const { sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis, quality, candidate } = example;
+    const { sessionId, label, labelSource, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis, quality, candidate } = example;
     store.add({ sessionId, label, frequencyHz, binHz, centerBin, firstBin, frames, bins, times, db, analysis,
-      ...(quality ? { quality } : {}), ...(candidate ? { candidate } : {}) });
+      ...(quality ? { quality } : {}), ...(candidate ? { candidate } : {}),
+      ...(labelSource ? { labelSource } : {}) });
     result(true);
   };
 }
@@ -72,10 +74,22 @@ export class SpectralArchive {
       request.onsuccess = () => {
         const saved = request.result?.value;
         if (saved) {
-          if (saved.label !== label) store.put({ ...saved, label });
+          // Any label from the operator replaces an automatic one.
+          const { labelSource, ...kept } = saved;
+          if (saved.label !== label || labelSource) store.put({ ...kept, label });
           result(true);
         } else if (spectrum) insertExample(store, result, { ...spectrum, label });
         else result(null);
+      };
+    });
+  }
+
+  autoLabelNotice(event, spectrum) {
+    return this.transaction('readwrite', (store, result) => {
+      const request = store.index(eventIndex).openCursor(noticeKey(event), 'prev');
+      request.onsuccess = () => {
+        if (request.result) result(false);
+        else insertExample(store, result, { ...spectrum, label: 'non-feedback', labelSource: 'auto-expired' }, automaticLimit);
       };
     });
   }
@@ -95,11 +109,11 @@ export class SpectralArchive {
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return result(notices);
-        const { candidate, label, sessionId, analysis } = cursor.value;
+        const { candidate, label, labelSource, sessionId, analysis } = cursor.value;
         if (candidate && Number.isFinite(analysis?.segment) && sessionId) {
           const event = storedEvent(cursor.value);
           const id = noticeId(event);
-          if (!seen.has(id)) notices.push({ event, label });
+          if (!seen.has(id)) notices.push({ event, label, labelSource });
           seen.add(id);
         }
         if (notices.length === recentNoticeLimit) result(notices);

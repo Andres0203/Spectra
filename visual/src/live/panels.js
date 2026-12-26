@@ -513,10 +513,10 @@ export class LivePanels {
       dialogs.actions(body, [['Ejemplos espectrales', () => this.dataset()]]);
       void live.recentFeedback().then(notices => {
         status.textContent = notices.length ? '' : 'Todavía no hay avisos disponibles.';
-        for (const { event, label } of notices) {
+        for (const { event, label, labelSource } of notices) {
           const control = button('', () => this.labelFeedback(event, label));
           control.append(element('span', '', noticeFrequency(event) + ' · ' + noticeTime(event)),
-            element('span', 'muted', noticeLabels[label] ?? 'Sin etiqueta'));
+            element('span', 'muted', (noticeLabels[label] ?? 'Sin etiqueta') + (labelSource ? ' · automático' : '')));
           list.append(control);
         }
       }).catch(error => { status.textContent = error.message; });

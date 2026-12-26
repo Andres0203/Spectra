@@ -2,8 +2,8 @@ import { noticeId } from './live/dataset.js';
 import { displayShift, representation, spectrumUnit } from './spectral-display.js';
 import { modeName } from './catalog.js';
 import { dockColumns, fitsDock, inDockOrder } from './dock-grid.js';
-import { graphReference } from './graph-data.js';
-import { chartBox, drawChart, frequencyLabel } from './charts.js';
+import { dismissFeedback, graphReference } from './graph-data.js';
+import { drawChart } from './charts.js';
 import { clamp, cssGradient } from './gradient.js';
 import { demoMeterLevel, frameLabels, meterReading, noSignal, sourceFrame } from './providers.js';
 import { metrics, registry } from './registry.js';
@@ -17,8 +17,8 @@ export class Views {
   frozen = new Map();
   timer = null;
 
-  constructor({ workspace, root, dock, floats, full, onMenu, onFeedback, onFrame, commit, persist }) {
-    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFeedback, onFrame, commit, persist });
+  constructor({ workspace, root, dock, floats, full, onMenu, onFeedback, onFeedbackExpired, onFrame, commit, persist }) {
+    Object.assign(this, { workspace, root, dock, floats, full, onMenu, onFeedback, onFeedbackExpired, onFrame, commit, persist });
     this.resize = new ResizeObserver(entries => {
       if (entries.some(entry => entry.target === root)) { this.position(); this.placeDock(); }
       for (const entry of entries) {
@@ -65,6 +65,25 @@ export class Views {
     this.schedule();
   }
 
+  // Touch or point at a graph to read it; the reading lingers after release.
+  probe(view) {
+    let timer;
+    const redraw = () => { view.dirty = true; this.schedule(); };
+    const clear = () => { delete view.cache.probe; redraw(); };
+    const read = event => {
+      clearTimeout(timer);
+      const rect = view.canvas.getBoundingClientRect();
+      view.cache.probe = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      redraw();
+    };
+    const release = () => { clearTimeout(timer); timer = setTimeout(clear, 5000); };
+    view.canvas.addEventListener('pointerdown', read);
+    view.canvas.addEventListener('pointermove', read);
+    view.canvas.addEventListener('pointerup', release);
+    view.canvas.addEventListener('pointercancel', release);
+    view.canvas.addEventListener('pointerleave', event => { if (event.pointerType === 'mouse') clear(); else release(); });
+  }
+
   create(module) {
     const card = element('section', 'module');
     card.dataset.module = module.id;
@@ -103,6 +122,7 @@ export class Views {
       if (module.type === 'rta') {
         view.feedbackTargets = element('div', 'feedback-markers');
         view.feedbackButtons = new Map();
+        view.feedbackClosers = new Map();
         graph.append(view.feedbackTargets);
       }
       if (module.type === 'spectrogram') {
@@ -170,21 +190,9 @@ export class Views {
         graph.append(limits);
       }
       const foot = element('div', 'graph-foot');
-      view.cursor = element('span');
       view.unit = element('span');
-      foot.append(identity, view.unit, sub, state, view.cursor);
-      view.canvas.addEventListener('pointermove', event => {
-        const current = this.workspace.find(module.id);
-        if (!current || current.type === 'history' || current.type === 'diagnostics' && current.config.analysis.mode === 'balance' ||
-            current.type === 'spectrogram' && current.config.analysis.mode === 'radial') return;
-        const rect = view.canvas.getBoundingClientRect();
-        const box = chartBox(rect.width, rect.height);
-        const horizontal = current.type === 'spectrogram' && current.config.analysis.mode === 'horizontal';
-        const position = clamp(horizontal ? 1 - (event.clientY - rect.top - box.y) / box.h :
-          (event.clientX - rect.left - box.x) / box.w, 0, 1);
-        view.cursor.textContent = this.frame.status === 'none' ? '' : frequencyLabel(20 * 1000 ** position) + ' Hz';
-      });
-      view.canvas.addEventListener('pointerleave', () => { view.cursor.textContent = ''; });
+      foot.append(identity, view.unit, sub, state);
+      this.probe(view);
       card.append(graph, foot);
       this.resize.observe(view.canvas);
     }
@@ -424,7 +432,9 @@ export class Views {
         if (other.top < top) start = Math.max(start, boundary);
         if (other.top > top) end = Math.min(end, boundary);
       }
-      const area = `left:${left}px;top:${start}px;width:${right - left}px;height:${Math.max(17, end - start)}px`;
+      // A held warning keeps its right end for the close button.
+      const width = right - left - (target.held ? 32 : 0);
+      const area = `left:${left}px;top:${start}px;width:${width}px;height:${Math.max(17, end - start)}px`;
       if (control.getAttribute('style') !== area) control.setAttribute('style', area);
     }
     for (const [id, control] of view.feedbackButtons) {
@@ -432,9 +442,39 @@ export class Views {
       control.remove();
       view.feedbackButtons.delete(id);
     }
+    this.updateFeedbackClosers(view, frame);
+    if (frame.status === 'real' && !frame.digital) {
+      for (const { event } of view.cache.feedbackExpired ?? []) if (event) this.onFeedbackExpired(event);
+    }
   }
 
-  unit(module, frame) {
+updateFeedbackClosers(view, frame) {
+    const held = frame.status === 'real' ? view.cache.feedbackTargets.filter(item => item.held) : [];
+    const active = new Set();
+    for (const { key, top, right, event, left } of held) {
+      active.add(key);
+      let control = view.feedbackClosers.get(key);
+      if (!control) {
+        control = button('', () => {
+          dismissFeedback(key);
+          view.dirty = true;
+          this.schedule();
+        }, 'feedback-marker feedback-close');
+        control.setAttribute('aria-label', 'Cerrar aviso retenido');
+        view.feedbackClosers.set(key, control);
+        view.feedbackTargets.append(control);
+      }
+      const area = `left:${right - 32}px;top:${Math.max(0, top - 13)}px;width:44px;height:44px`;
+      if (control.getAttribute('style') !== area) control.setAttribute('style', area);
+    }
+    for (const [key, control] of view.feedbackClosers) {
+      if (active.has(key)) continue;
+      control.remove();
+      view.feedbackClosers.delete(key);
+    }
+  }
+
+    unit(module, frame) {
     const { analysis } = module.config;
     const { mode, bandWidth } = analysis;
     const kind = representation(module.type, analysis);

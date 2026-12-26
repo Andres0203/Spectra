@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { holdFeedback, targetOverlay } from '../src/graph-data.js';
+import { dismissFeedback, feedbackKey, holdFeedback, targetOverlay } from '../src/graph-data.js';
+import { SpectralArchive } from '../src/live/dataset.js';
 import { LiveAnalysis } from '../src/live/analysis.js';
 import { TestSource } from '../src/capture/test-source.js';
 import { spectralSeries } from '../src/spectral-display.js';
@@ -55,4 +56,52 @@ test('new module options load with safe defaults from old layouts', () => {
   const rta = normalizeConfig('rta', { analysis: { targetPreset: 'nope', feedbackHold: '99' } }).analysis;
   assert.equal(rta.targetPreset, 'Off');
   assert.equal(rta.feedbackHold, '8');
+});
+
+test('a warning expires once, only while watched and not after being closed', () => {
+  const frame = (timeMs, feedback) => ({ epoch: 1, timeMs, feedback });
+  const tone = { hz: 2000, severity: 'warn', status: 'suspected', event: { sessionId: 's', segment: 1, id: 7, time: 1 } };
+  const run = (cache, from, to) => {
+    const expired = [];
+    for (let t = from; t <= to; t += 100) { holdFeedback(cache, frame(t, []), 3); expired.push(...cache.expired); }
+    return expired;
+  };
+  let cache = {};
+  holdFeedback(cache, frame(0, [tone]), 3);
+  assert.equal(run(cache, 100, 6000).length, 1);
+  cache = {};
+  holdFeedback(cache, frame(0, [tone]), 3);
+  dismissFeedback(feedbackKey(tone));
+  assert.equal(run(cache, 100, 6000).length, 0);
+  cache = {};
+  holdFeedback(cache, frame(0, [{ ...tone, event: { ...tone.event, id: 8 } }]), 3);
+  assert.equal(holdFeedback(cache, frame(60000, []), 3).length, 0);
+  assert.equal(cache.expired.length, 0, 'a panel that was not being drawn does not label');
+});
+
+test('automatic labels never replace an operator label and are marked', async () => {
+  const stored = [];
+  const archive = new SpectralArchive();
+  archive.transaction = async (mode, action) => {
+    let result;
+    const request = value => { const r = {}; queueMicrotask(() => { r.result = value; r.onsuccess(); }); return r; };
+    action({
+      index: () => ({ openCursor: () => request(stored.length ? { value: stored.at(-1) } : null) }),
+      count: () => request(stored.length),
+      add: value => stored.push(value),
+      put: value => { stored[stored.length - 1] = value; },
+    }, value => { result = value; });
+    await new Promise(resolve => setTimeout(resolve));
+    return result;
+  };
+  const event = { sessionId: 's', segment: 1, id: 7, time: 1 };
+  const spectrum = { sessionId: 's', label: 'unlabeled', candidate: { hz: 2000 } };
+  await archive.autoLabelNotice(event, spectrum);
+  assert.equal(stored[0].label, 'non-feedback');
+  assert.equal(stored[0].labelSource, 'auto-expired');
+  await archive.labelNotice(event, 'feedback');
+  assert.equal(stored[0].label, 'feedback');
+  assert.equal(stored[0].labelSource, undefined);
+  await archive.autoLabelNotice(event, spectrum);
+  assert.equal(stored[0].label, 'feedback');
 });

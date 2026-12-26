@@ -74,7 +74,8 @@ function commit() {
 
 const views = new Views({
   workspace, root: get('workspace'), dock: get('dock'), floats: get('floats'), full: get('maximized'),
-  onMenu: id => dialogs.module(id), onFeedback: event => dialogs.livePanels.labelFeedback(event), commit, persist,
+  onMenu: id => dialogs.module(id), onFeedback: event => dialogs.livePanels.labelFeedback(event),
+  onFeedbackExpired: event => void live.autoLabel(event).catch(error => notify(error.message)), commit, persist,
   onFrame: frame => {
     const label = frame.digital ? 'Prueba digital' : frameLabels[frame.status];
     if (currentStatus === label) return;

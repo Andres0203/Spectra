@@ -129,19 +129,30 @@ export function targetOverlay(frame, analysis, series, cache) {
   return cache.level == null ? null : shape.map(value => value + cache.level);
 }
 
-// Presentation only: a warning stays on screen for a while after its tone
-// stops. The detector, history and dataset still see the unheld candidates.
+// Warnings the operator closed. Shared so every RTA hides the same one.
+const dismissed = new Set();
+export const feedbackKey = ({ event, hz }) => event
+  ? JSON.stringify([event.sessionId, event.segment, event.id, event.time]) : 'hz:' + hz.toFixed(1);
+export function dismissFeedback(key) { dismissed.add(key); }
+
+// A warning stays on screen for a while after its tone stops. The detector and
+// its history see the unheld candidates. cache.expired lists the warnings that
+// ran out on screen without the operator closing them.
 export function holdFeedback(cache, frame, seconds) {
   if (cache.epoch !== frame.epoch || cache.time > frame.timeMs) cache.items = [];
+  // Only a warning that was being watched can expire: not after a hidden or frozen panel.
+  const watched = cache.epoch === frame.epoch && frame.timeMs - cache.time < 2000;
   cache.epoch = frame.epoch;
   cache.time = frame.timeMs;
   const same = (a, b) => Math.abs(Math.log2(a.hz / b.hz)) < 1 / 24;
   const previous = cache.items ?? [];
   const active = (frame.feedback ?? []).map(item => ({ ...item,
     event: item.event ?? previous.find(old => same(old, item))?.event, seen: frame.timeMs, held: false }));
-  const held = previous.filter(old => frame.timeMs - old.seen <= seconds * 1000 && !active.some(item => same(item, old)))
-    .map(old => ({ ...old, held: true }));
-  cache.items = [...active, ...held].slice(0, 5);
+  for (const item of active) dismissed.delete(feedbackKey(item));
+  const gone = previous.filter(old => !dismissed.has(feedbackKey(old)) && !active.some(item => same(item, old)));
+  const alive = old => frame.timeMs - old.seen <= seconds * 1000;
+  cache.expired = watched ? gone.filter(old => !alive(old)) : [];
+  cache.items = [...active, ...gone.filter(alive).map(old => ({ ...old, held: true }))].slice(0, 5);
   return cache.items;
 }
 

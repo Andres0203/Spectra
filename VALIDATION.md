@@ -131,3 +131,11 @@ Sintética, no metrológica. Ponderación A/C: la bilineal del polo doble de 12 
 - Feedback: los avisos permanecen 3, 8 (por defecto), 15 o 30 s tras desaparecer el tono, discontinuos y atenuados. Solo presentación: detector, historial y dataset no cambian.
 - RTA: curva objetivo gris translúcida, opcional. Es relativa al ruido rosa y se alinea al nivel medido; no indica SPL.
 - Verificado con pruebas unitarias y Chromium (señal digital). Pendiente en iPad y en show.
+
+## Evidencia 03.4 — avisos retenidos y lectura al tocar
+
+- Aviso retenido: la X lo cierra sin etiquetar. Si vence a la vista, se guarda como falso positivo con `labelSource: auto-expired`; no reemplaza etiquetas del operador, se puede corregir en Avisos recientes y ocupa como máximo 768 de los 1024 ejemplos. No vence etiquetando si el RTA estuvo oculto o congelado.
+- Límite del dato: un feedback real corregido bajando el fader también vence como falso si no se etiqueta antes. Excluir o revisar `auto-expired` antes de usar el conjunto para entrenar.
+- Tocar una gráfica de espectro muestra frecuencia y nivel en ese punto durante 5 s.
+- Unidades: los espectros son dBFS (pico/bin, /Hz o /banda); el offset SPL solo se aplica a los medidores.
+- Verificado en Chromium con micrófono simulado. Pendiente en iPad.

@@ -429,13 +429,21 @@ export class LiveProvider {
     const labelled = new Map(saved.map(notice => [noticeId(notice.event), notice]));
     const unique = new Map(inMemory.map(event => {
       const key = noticeId(event);
-      return [key, { event, label: labelled.get(key)?.label }];
+      const { label, labelSource } = labelled.get(key) ?? {};
+      return [key, { event, label, labelSource }];
     }));
     for (const notice of saved) {
       const key = noticeId(notice.event);
       if (!unique.has(key)) unique.set(key, notice);
     }
     return [...unique.values()].slice(0, recentNoticeLimit);
+  }
+
+  // A warning that ran out on screen is stored as a false positive, marked as
+  // automatic. It never replaces a label, and leaves room for manual examples.
+  async autoLabel(event) {
+    const spectrum = this.feedbackNotices.get(noticeId(event))?.spectrum;
+    if (spectrum) await this.archive.autoLabelNotice(event, spectrum);
   }
 
   async label(hz, label, event) {
