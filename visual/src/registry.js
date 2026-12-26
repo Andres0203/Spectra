@@ -6,7 +6,8 @@ import { parseCurve } from './dsp/spectra-calibration.mjs';
 import { number, normalizeStops, paletteStops, palettes } from './gradient.js';
 
 export const feedbackHolds = ['3', '8', '15', '30'];
-export const meterSizes = [['normal', 'Normal'], ['large', 'Grande'], ['max', 'Máxima (llena el panel)']];
+// Earlier layouts stored named sizes.
+const namedSizes = { normal: 0, large: 60, max: 100 };
 export const metrics = {
   LAeq: { weighting: 'A', integration: true },
   LCeq: { weighting: 'C', integration: true },
@@ -30,7 +31,7 @@ export const registry = {
   persistence: { title: 'Spectral Persistence', icon: 'spectrum', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
   diagnostics: { title: 'Diagnóstico espectral', icon: 'curve', span: 6, rows: 4, analysis: { seconds: '12', smoothing: 'Off', averageSeconds: 0 } },
   waterfall: { title: 'Waterfall 3D', icon: 'layers', span: 12, rows: 4, analysis: { style: 'Capas', smoothing: 'Off', averageSeconds: 0 } },
-  meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110, textSize: 'normal' } },
+  meter: { title: 'SPL Meter', icon: 'meter', span: 3, rows: 2, analysis: { metric: 'LAeq', integration: '60', lower: 60, upper: 110, textSize: 0 } },
   history: { title: 'SPL History', icon: 'curve', span: 12, rows: 5, analysis: { metric: 'LAeq', integration: '60', seconds: '30', lower: 60, upper: 110 } },
 };
 
@@ -121,7 +122,9 @@ export function normalizeConfig(type, candidate, floating = false) {
     analysis.interpolation = pick(input.interpolation, ['smooth', 'nearest'], defaults.interpolation);
   }
   if (type === 'waterfall') analysis.style = pick(input.style, ['Malla', 'Capas', 'Superficie'], defaults.style);
-  if ('textSize' in defaults) analysis.textSize = pick(input.textSize, meterSizes.map(([key]) => key), defaults.textSize);
+  if ('textSize' in defaults) {
+    analysis.textSize = Math.round(number(namedSizes[input.textSize] ?? input.textSize, defaults.textSize, 0, 100));
+  }
   if ('metric' in defaults) {
     analysis.metric = pick(input.metric, Object.keys(metrics), defaults.metric);
     analysis.integration = pick(input.integration, ['1', '10', '30', '60', '300', '900', 'session'], defaults.integration);

@@ -146,3 +146,8 @@ Sintética, no metrológica. Ponderación A/C: la bilineal del polo doble de 12 
 - La lectura de frecuencia existe solo mientras el dedo arrastra por la gráfica.
 - Curva objetivo del RTA: posición ±40 dB, banda de rango ±0–12 dB y opción de no seguir el nivel.
 - Verificado en Chromium con toque simulado. Pendiente en iPad.
+
+## Evidencia 03.6 — tamaño numérico del SPL
+
+- El tamaño de la cifra es un control de 0 % (normal) a 100 % (máximo que cabe en el panel), sin saltos. Las opciones guardadas Grande y Máxima pasan a 60 % y 100 %.
+- Verificado en Chromium. Pendiente en iPad.

@@ -52,7 +52,8 @@ test('the RTA target overlay follows the measured level in band and density view
 });
 
 test('new module options load with safe defaults from old layouts', () => {
-  assert.equal(normalizeConfig('meter', { analysis: {} }).analysis.textSize, 'normal');
+  const size = textSize => normalizeConfig('meter', { analysis: { textSize } }).analysis.textSize;
+  assert.deepEqual([size(undefined), size('large'), size('max'), size(73), size(500)], [0, 60, 100, 73, 100]);
   const rta = normalizeConfig('rta', { analysis: { targetPreset: 'nope', feedbackHold: '99' } }).analysis;
   assert.equal(rta.targetPreset, 'Off');
   assert.equal(rta.feedbackHold, '8');

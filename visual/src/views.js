@@ -516,7 +516,10 @@ updateFeedbackClosers(view, frame) {
     const key = JSON.stringify([module.config, frame.status, frame.calibration?.status, frame.calibration?.provenance, reading, relative]);
     if (key === visual.key) return;
     visual.key = key;
-    visual.value.parentElement.dataset.size = module.config.analysis.textSize;
+    const meter = visual.value.parentElement;
+    const { textSize } = module.config.analysis;
+    meter.toggleAttribute('data-grow', textSize > 0);
+    meter.style.setProperty('--grow', textSize / 100);
     const min = reading?.unit === 'dBFS' ? -90 : lower;
     const max = reading?.unit === 'dBFS' ? 0 : upper;
     const [whole, decimal] = reading ? reading.value.toFixed(1).split('.') : ['—'];

@@ -3,7 +3,7 @@ import { targetCurveFor, targetPresets } from './target-presets.js';
 import { bandWidths, headers, modes } from './catalog.js';
 import { octaveSmoothing } from './spectrum.js';
 import { cssGradient, paletteStops } from './gradient.js';
-import { defaultAppearance, feedbackHolds, meterSizes, metrics, registry } from './registry.js';
+import { defaultAppearance, feedbackHolds, metrics, registry } from './registry.js';
 import { presets } from './workspace.js';
 import { button, checkbox, decimalWheel, element, field, icon, numeric, select } from './ui.js';
 
@@ -366,8 +366,16 @@ export class Dialogs {
       body.append(field('Métrica', select(Object.keys(metrics), analysis.metric, value => {
         update({ metric: value }); this.module(module.id, 'Analysis');
       })), field('Ponderación frecuencial', element('strong', '', metric.weighting)));
-      if (module.type === 'meter') body.append(field('Tamaño de la cifra', select(meterSizes, analysis.textSize,
-        textSize => update({ textSize }))));
+      if (module.type === 'meter') {
+        const show = value => value ? value + ' %' : 'Normal';
+        const slider = numeric('range', analysis.textSize, textSize => update({ textSize }), { min: 0, max: 100, step: 1 });
+        const readout = element('output', '', show(analysis.textSize));
+        const control = element('span', 'range-control');
+        slider.setAttribute('aria-label', 'Tamaño de la cifra');
+        slider.oninput = () => { readout.textContent = show(Number(slider.value)); update({ textSize: Number(slider.value) }); };
+        control.append(slider, readout);
+        body.append(field('Tamaño de la cifra', control));
+      }
       if (metric.time) body.append(field('Respuesta temporal', element('strong', '', metric.time)));
       if (metric.integration) body.append(field('Integración', select([
         ['1', '1 s'], ['10', '10 s'], ['30', '30 s'], ['60', '1 min'], ['300', '5 min'], ['900', '15 min'], ['session', 'Sesión'],
